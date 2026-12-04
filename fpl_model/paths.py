@@ -7,7 +7,6 @@ never changes where it finds its data. ``data/`` is local only and never committ
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / "fpl_model"
 
 DATA = ROOT / "data"
 CURRENT = DATA / "current"          # live pipeline inputs and outputs, refreshed weekly
@@ -96,6 +95,7 @@ _CURRENT_FILE_GROUPS = {
         "vaastav_player_match_history.csv",
     },
     "state": {
+        "gameweek_stats_provisional.json",
         "new_player_priors.csv",
         "player_goal_assist_ratings.csv",
         "player_ratings.csv",
