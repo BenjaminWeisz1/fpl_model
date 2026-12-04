@@ -12,7 +12,7 @@ each input comes from.
 <type>(<scope>): <summary in the imperative, at most 72 characters>
 
 <body: why the change was made and what it affects, wrapped at 72 characters.
-Reference the experiment log entry when there is one, e.g. "Experiment log §249.">
+When an experiment backs the change, say in a sentence what it found; the experiment log is not published.>
 ```
 
 | Type | Use it for |
@@ -34,7 +34,7 @@ Examples:
 ```
 model(player-ratings): update arrivals' position from their new club's slots
 
-Adopted by decision after the out-of-time test (Experiment log §247, §249).
+Adopted by decision after the out-of-time test, which found a small gain for arrivals.
 Revert with GOAL_MODEL_POS_UPDATE=0.
 ```
 

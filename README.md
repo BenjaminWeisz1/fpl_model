@@ -3,7 +3,8 @@
 A Fantasy Premier League points-prediction pipeline. Every week it rates each Premier League team's attack and
 defence, rates every player's non-penalty goals, assists and defensive contributions, forecasts minutes, penalties,
 clean sheets and bonus points, and assembles them into expected FPL points per player for each of the next ten
-gameweeks. A transfer optimizer and a small local website sit on top. The aim is a forecast that is honest about what
+gameweeks. A transfer optimizer and a small website sit on top; the forecasts are published weekly at
+<https://benjamins-fpl-model.netlify.app/>. The aim is a forecast that is honest about what
 it knows: every model change is pre-registered and tested out of time against the model it would replace, and most
 candidates failed and were not adopted.
 
@@ -20,22 +21,28 @@ flowchart LR
     subgraph sources[Data sources]
         FPL["FPL API"]
         FBR["fbref archive 2017-24"]
-        FM["FotMob / Understat<br/>positions, shots, red cards"]
+        FM["FotMob<br/>positions, shots, red cards (from 2026-27 GW9),<br/>other-league player stats"]
+        US["Understat (frozen cache, to 2026-27 GW8)<br/>positions, shots,<br/>big-league player seasons"]
         SS["Sofascore"]
         TM["Transfermarkt<br/>squad values"]
+        FW["fbref<br/>annual wages"]
         FR["FPL Review<br/>expected minutes, penalty share"]
     end
     FPL --> PMS[("player_match_stats<br/>match_results")]
     FBR --> PMS
     FM --> PMS
+    US --> PMS
     PMS --> TR["Team ratings<br/>attack / defence per fixture"]
     TM --> TR
+    FW --> TR
     TR --> PR["Player ratings<br/>npxG/90, xAG/90"]
     PMS --> PR
+    FM --> PR
+    US --> PR
     PMS --> DC["Defcon model<br/>P(defensive contribution)"]
-    TR --> DC
     FR --> MIN["Minutes, penalties,<br/>clean sheets"]
     TR --> MIN
+    MIN --> DC
     PR --> BON["Bonus simulation<br/>Monte Carlo BPS"]
     DC --> BON
     MIN --> BON
@@ -51,7 +58,7 @@ flowchart LR
 
 | Model | What it predicts | Documentation |
 |---|---|---|
-| Team ratings | Non-penalty goals for and against each team in each fixture (exponential smoothing with a preseason prior from squad values) | [fpl_model/team_ratings/README.md](fpl_model/team_ratings/README.md) |
+| Team ratings | Non-penalty goals for and against each team in each fixture (exponential smoothing with a preseason prior from squad values and wages) | [fpl_model/team_ratings/README.md](fpl_model/team_ratings/README.md) |
 | Goal/assist ratings | Non-penalty xG and xA per 90 for every player, with priors for players arriving from other leagues | [fpl_model/player_ratings/README.md](fpl_model/player_ratings/README.md) |
 | Defcon | The probability that a player's defensive actions clear FPL's threshold in a fixture (three calibrated classifiers) | [fpl_model/defcon/README.md](fpl_model/defcon/README.md) |
 | Predicted points | Minutes, goals, assists, clean sheets, saves, cards, defcon and simulated bonus combined into FPL points | [fpl_model/assemble/README.md](fpl_model/assemble/README.md) |
@@ -87,7 +94,11 @@ python run_site_export.py     # part 3: export the website data and serve it at 
 ```
 
 `python -m fpl_model.site_export.build_public_site` then writes a static copy of the site without the Solver page
-(which needs the local server) to `data/site_public/`, ready to upload to a static host such as Netlify.
+(which needs the local server) to `data/site_public/`; that folder is deployed to Netlify as the public site,
+<https://benjamins-fpl-model.netlify.app/>. `python run_site.py` reopens the local site without re-exporting.
+
+The exploratory charts (set pieces, keeper shot-stopping, finishing) are not part of the weekly run; draw them on
+demand with `python run_eda.py` after part 2.
 
 Any single stage runs on its own as a module, e.g. `python -m fpl_model.player_ratings.build_player_ratings`. Settings
 that experiments switch through environment variables are declared in one place, `fpl_model/config.py`
@@ -108,14 +119,16 @@ fpl_model/                 the package: every pipeline stage, as python -m fpl_m
   assemble/                simulation features and predicted points
   optimizer/               transfer optimizer around a vendored open-fpl-solver
   site_export/             JSON export for the website
-  eda/                     exploratory weekly charts (set pieces, keeper shot-stopping, finishing), feeding no model
+  solio/                   weekly Solio benchmark import (compared against, never a target)
+  eda/                     exploratory charts run on demand by run_eda.py (set pieces, keeper shot-stopping, finishing), feeding no model
   config.py, paths.py      settings and data folders, each declared once
 research/                  experiments behind every model decision (never imported by the package)
 tools/                     regression check and applied one-off data migrations
 tests/                     architecture, configuration and snapshot tests (more sit beside their modules)
 site/                      the local website (static HTML/JS plus a small server)
-images/                    the weekly charts shown above
+images/                    the published charts: weekly ratings, points and fixture tickers, plus the on-demand EDA charts
 run_post_gameweek.py, run_pre_deadline.py, run_site_export.py   the three weekly parts
+run_site.py, run_eda.py, save_gameweek_outputs.py               reopen the site, draw the EDA charts, save a snapshot by hand
 ```
 
 ## Data
@@ -137,12 +150,17 @@ In code, use `fpl_model.paths.current_file(filename)` to resolve a current-data 
 the appropriate group in `fpl_model/paths.py`. Retired files are kept in
 `data/archive/current_unused_20261118/`; some ancillary identity registries stored there are still used by the pipeline.
 Some sources can only be collected by hand or in a browser, some have terms that rule out redistribution, and the
-fbref archive (Opta data for 2017-2024, no longer available there) could not be rebuilt. The weekly charts in `images/`
+fbref archive (Opta data for 2017-2024, no longer available there) could not be rebuilt. The charts in `images/`
 are published.
 
 Sources: the official FPL API (squads, fixtures, results, live stats); fbref (player match stats 2017-2024, saved once
-before Opta data left the site); FotMob and, until 2026, Understat (per-match positions, shots, red cards); Sofascore
-(player match statistics for the bonus model; match commentary and shot maps for set-piece takers; keepers' season pages for shot-stopping); Transfermarkt (squad market values for preseason priors);
+before Opta data left the site, and each club's annual wage bill for preseason priors); FotMob (per-match positions, shots and red cards from gameweek 9 of 2026-27, with its slots mapped to Understat's
+labels; league season stats for new-player priors from leagues Understat does not cover); Understat, a frozen cache
+since it stopped answering in gameweek 9 of 2026-27 (per-match positions and shots up to then, which still feed
+positions, penalties and red-card adjustments, and La Liga, Bundesliga, Serie A, Ligue 1 and RFPL player seasons for
+new-player priors); Sofascore (player match statistics for the
+bonus model; match commentary and shot maps for set-piece takers; keepers' and finishers' player pages for
+shot-stopping and finishing); Solio Analytics' projections (a weekly benchmark, captured by hand, never a model input); Transfermarkt (squad market values for preseason priors);
 football-data.co.uk and ClubElo (research only); FPL Review (expected minutes and penalty shares, entered by hand);
 vaastav's Fantasy-Premier-League archive (FPL history 2017-2024).
 

@@ -5,7 +5,7 @@
 Run after run_site_export.py (it reads site/data/*.json, which part 3 writes). Writes data/site_public/, a plain
 static folder: index.html without the Solver tab, section and script, the three other assets, data/*.json, plus
 Netlify's _headers (no caching of the data, no search indexing) and robots.txt. Drag that folder onto Netlify, or
-run `netlify deploy --prod --dir data/site_public`. The Solver needs site/server.py and stays local.
+run `netlify deploy --prod --dir data/site_public`; it is served at https://benjamins-fpl-model.netlify.app/. The Solver needs site/server.py and stays local.
 
 Fails loudly if index.html no longer has the Solver pieces it removes, so a layout change can't ship them silently.
 """
