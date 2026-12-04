@@ -1098,6 +1098,9 @@ def solve_multi_period_fpl(data, options):
                 "decay_metrics": {key: val(value) for key, value in decay_metrics.items()},
             }
         )
+        # Local patch (plan_callback.patch, see PINNED.md): hand each plan out as soon as it is found.
+        if options.get("on_solution"):
+            options["on_solution"](list(solutions))
 
         if num_iterations == 1:
             return solutions

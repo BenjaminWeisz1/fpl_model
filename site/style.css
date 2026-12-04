@@ -136,9 +136,18 @@ table.s-squad th { cursor: default; }
 .s-bar.done { background: #2e9d5b; }
 .s-bar.failed { background: #c0392b; }
 #s-log { max-height: 240px; overflow: auto; font-size: 11px; background: #f3f4f7; padding: 6px; }
+/* loading columns before the first plan is ready (the plans page draws its own after that) */
+.s-waiting { display: grid; gap: 8px; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); }
+.s-waiting > div { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 18px 6px;
+                   text-align: center; color: var(--muted); font-size: 13px; min-height: 180px; }
+.s-waiting b { display: block; color: var(--text); margin-bottom: 6px; }
+.s-spinner { width: 28px; height: 28px; margin: 14px auto; border: 3px solid var(--line); border-top-color: var(--muted);
+             border-radius: 50%; animation: s-spin 0.9s linear infinite; }
+@keyframes s-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .s-spinner { animation-duration: 3s; } }
 #s-plans { width: 100%; border: 1px solid var(--line); border-radius: 6px; background: #fff; display: block; }
 #s-result h2 { margin: 4px 0 8px; }
-.s-src[hidden], #s-progress[hidden], #s-result[hidden] { display: none; }
+.s-src[hidden], #s-progress[hidden], #s-result[hidden], .s-waiting[hidden], #s-plans[hidden] { display: none; }
 
 /* Larger table text (user, 2026-11-11: easier to read) */
 table.heat { font-size: 16px; }

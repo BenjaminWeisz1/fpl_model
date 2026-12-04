@@ -15,6 +15,10 @@ get. The default is solve_modes.DEFAULT_MODE.
 --horizon solves fewer weeks than HORIZON; --out writes the plans to another folder. The squad used is copied to the
 plan folder as team.json, which replay_plans.py checks against.
 
+--partial also writes each plan as soon as the solver finds it: after plan k, partial/<k>/ holds the plans found so
+far (ranked by score), their solver_summary.json (with "plans_expected") and the inputs replay_plans.py needs, then
+the line "[plan-ready] k <folder>" is printed. The website's solve job replays each one while the next plan solves.
+
 --full-pool skips upstream's EV-per-price filter (a robustness check); output goes to a full_pool/ subfolder.
 --constraints takes forced decisions, usually from optimizer_app.py: {"hold": [ids], "avoid": [ids],
 "moves": [{"gw": 11, "out": id or null, "in": id or null}], "chips": {"wc": gw or null, "fh": .., "bb": .., "tc": ..}}.
@@ -23,6 +27,7 @@ them.
 """
 import argparse
 import json
+import shutil
 import sys
 from datetime import UTC, datetime
 from pathlib import Path
@@ -46,6 +51,7 @@ from fpl_model.forecast_horizon import (  # noqa: E402  (the pipeline's forecast
 )
 from fpl_model.optimizer import chips as chip_rules  # noqa: E402
 from fpl_model.optimizer import solve_modes  # noqa: E402
+from fpl_model.optimizer.squad_rules import BENCH_WEIGHTS  # noqa: E402
 
 BASE_URL = "https://fantasy.premierleague.com/api"
 LAST_GW = 38
@@ -70,7 +76,7 @@ OVERRIDES = {
     "xmin_lb": round(XMIN_LB_PER_GW * HORIZON),
     "chip_limits": {"bb": 0, "wc": 0, "fh": 0, "tc": 0},
     "iteration_criteria": "this_gw_transfer_in_out",
-    "bench_weights": {"0": 0.03, "1": 0.21, "2": 0.06, "3": 0.002},
+    "bench_weights": dict(BENCH_WEIGHTS),
     "vcap_weight": 0.1,
     "verbose": False,
 }  # gap, secs and num_iterations come from the solve mode (solve_modes.MODES)
@@ -208,6 +214,34 @@ def apply_constraints(options, constraints, gws, owned):
         options["iteration_target"] = [next((w for w in gws if w not in booked), gws[-1])]
 
 
+PLAN_READY = "[plan-ready]"  # printed after each --partial folder is written (solver_jobs.py reads it)
+SHARED_FILES = ("projection.csv", "bootstrap_static.json", "team.json", "constraints.json")
+
+
+def write_plans(out_dir, results, run, expected=None):
+    """plan_<rank>.csv per plan (ranked by score) and solver_summary.json; `expected` marks a partial set."""
+    summary = []
+    for rank, result in enumerate(sorted(results, key=lambda r: -r["score"]), start=1):
+        result["picks"].to_csv(out_dir / f"plan_{rank}.csv", index=False, encoding="utf-8")
+        row = {k: result[k] for k in ("score", "solve_status", "mip_gap", "ft_end", "buy", "sell", "chip")}
+        summary.append({"plan": rank, **row})
+    run = {**run, "plans": summary, **({"plans_expected": expected} if expected else {})}
+    (out_dir / "solver_summary.json").write_text(json.dumps(run, indent=2, default=str), encoding="utf-8")
+    return summary
+
+
+def partial_writer(out_dir, run, expected):
+    """The solver's on_solution callback for --partial: partial/<k>/ after each plan (see the module docstring)."""
+    def on_solution(results):
+        folder = out_dir / "partial" / str(len(results))
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in SHARED_FILES:
+            shutil.copyfile(out_dir / name, folder / name)
+        write_plans(folder, results, run, expected)
+        print(f"{PLAN_READY} {len(results)} {folder}", flush=True)
+    return on_solution
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--full-pool", action="store_true")
@@ -216,6 +250,7 @@ def main():
     parser.add_argument("--team", type=Path, default=TEAM_FILE)
     parser.add_argument("--horizon", type=int, default=HORIZON)
     parser.add_argument("--out", type=Path)
+    parser.add_argument("--partial", action="store_true")
     args = parser.parse_args()
 
     fpl, fixtures, team, gws, projection = load_state(args.team, args.horizon)
@@ -250,21 +285,20 @@ def main():
     solver.read_data = lambda _options: projection.copy()
 
     data = solver.prep_data(team, options)
+    (out_dir / "constraints.json").write_text(json.dumps(constraints, indent=2), encoding="utf-8")
+    run = {"mode": args.mode, "measured": solve_modes.MEASURED.get(args.mode), "pool_size": len(data["merged_data"]), "team_file": str(args.team), "team_data_saved_utc": team_saved_utc(args.team).isoformat(),
+           "settings": dict(options)}
+    if args.partial:
+        shutil.rmtree(out_dir / "partial", ignore_errors=True)
+        options["on_solution"] = partial_writer(out_dir, run, options.get("num_iterations", 1))
     results = solver.solve_multi_period_fpl(data, options)
+    options.pop("on_solution", None)
     if not results:
         print("No plan satisfies these constraints.")
         sys.exit(INFEASIBLE_EXIT)
 
-    (out_dir / "constraints.json").write_text(json.dumps(constraints, indent=2), encoding="utf-8")
-    summary = []
-    for rank, result in enumerate(sorted(results, key=lambda r: -r["score"]), start=1):
-        result["picks"].to_csv(out_dir / f"plan_{rank}.csv", index=False, encoding="utf-8")
-        row = {k: result[k] for k in ("score", "solve_status", "mip_gap", "ft_end", "buy", "sell", "chip")}
-        summary.append({"plan": rank, **row})
-        print(row)
-    run = {"mode": args.mode, "measured": solve_modes.MEASURED.get(args.mode), "pool_size": len(data["merged_data"]), "team_file": str(args.team), "team_data_saved_utc": team_saved_utc(args.team).isoformat(),
-           "settings": options, "plans": summary}
-    (out_dir / "solver_summary.json").write_text(json.dumps(run, indent=2, default=str), encoding="utf-8")
+    for row in write_plans(out_dir, results, {**run, "settings": options}):
+        print({k: v for k, v in row.items() if k != "plan"})
 
 
 if __name__ == "__main__":

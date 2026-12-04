@@ -12,6 +12,8 @@ transfers carry over unchanged. The chip weeks must be exactly the ones fixed in
     python -u -X utf8 -m fpl_model.optimizer.replay_plans [plan_folder]
 
 With no folder it uses the GW folder solved most recently. The gameweeks come from that folder's projection.csv.
+A partial folder (run_optimizer.py --partial: its summary has "plans_expected") is checked the same way; plans.html
+then shows the plans still being solved as loading columns.
 """
 import itertools
 import json
@@ -350,7 +352,8 @@ def main():
         lines += render_plan(n, plan, base, inputs)
     (folder / "plans.md").write_text("\n".join(lines), encoding="utf-8")
     (folder / "verification.json").write_text(json.dumps({"baseline": base, "plans": plans}, indent=2), encoding="utf-8")
-    write_html(folder / "plans.html", plans, base, inputs, constraints, mode, run.get("measured"))
+    pending = max(0, run.get("plans_expected", 0) - len(plans))
+    write_html(folder / "plans.html", plans, base, inputs, constraints, mode, run.get("measured"), pending=pending)
     print(f"Wrote {folder / 'plans.html'}")
 
 

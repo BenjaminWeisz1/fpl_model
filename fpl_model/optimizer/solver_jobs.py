@@ -4,9 +4,15 @@ A job writes the request's squad and forced decisions to data/optimizer/site/, r
 --horizon, --mode, --constraints, --out) and then replay_plans.py on that folder, so the plans the page shows are the
 replay-checked ones. Each run replaces the folder's plans. The page polls status(); the solver's [progress] lines
 (solve_modes.py) say which plan is being solved. A job is stopped at solve_modes.time_limit(mode), or by cancel().
+
+Plans are shown as they finish: run_optimizer.py --partial writes partial/<k>/ after plan k and says so with a
+[plan-ready] line; the job replays that folder in the background (newest only, one at a time) and, once it passes,
+status() reports "partial": k and plans_page() serves its plans.html, whose unfinished plans are loading columns.
+The final replay of the whole folder replaces it when the run is done.
 """
 import json
 import re
+import shutil
 import subprocess
 import sys
 import threading
@@ -19,7 +25,6 @@ from fpl_model.forecast_horizon import HORIZON
 from fpl_model.optimizer import chips as chip_rules
 from fpl_model.optimizer import run_optimizer, solve_modes, team_source
 
-_HERE = Path(__file__).resolve().parent
 _ROOT = paths.ROOT
 FOLDER = paths.OPTIMIZER / "site"
 TEAM_FILE = paths.OPTIMIZER / "site" / "request_team.json"
@@ -107,6 +112,9 @@ class Job:
         self.lock = threading.Lock()
         self.process = None
         self.state = {"status": "idle"}
+        self.partial_html = None   # the newest replayed partial plans.html of the running job
+        self._pending = None       # (run token, plan count, folder) waiting to be replayed
+        self._replaying = False
 
     def status(self):
         with self.lock:
@@ -126,6 +134,39 @@ class Job:
             del lines[:-KEEP_LINES]
             if line.startswith(solve_modes.PROGRESS):
                 self.state["progress"] = line[len(solve_modes.PROGRESS):].strip()
+            ready = line.startswith(run_optimizer.PLAN_READY) and self.state.get("plans", 1) > 1
+            if ready:
+                _, count, folder = line.split(maxsplit=2)
+                self._pending = (self.state["started"], int(count), Path(folder))
+                start = not self._replaying
+                self._replaying = True
+        if ready and start:
+            threading.Thread(target=self._replay_partials, daemon=True).start()
+
+    def _replay_partials(self):
+        """Replay the newest partial folder until none is waiting; publish each that passes."""
+        while True:
+            with self.lock:
+                job = self._pending
+                self._pending = None
+                if job is None:
+                    self._replaying = False
+                    return
+            token, count, folder = job
+            done = subprocess.run([sys.executable, "-W", "ignore", "-X", "utf8", "-m", "fpl_model.optimizer.replay_plans", str(folder)],
+                                  cwd=_ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+            with self.lock:
+                current = self.state.get("started") == token and self.state["status"] == "running"
+                if current and done.returncode == 0 and count > self.state.get("partial", 0):
+                    self.state["partial"] = count
+                    self.partial_html = folder / "plans.html"
+
+    def plans_page(self):
+        """The plans.html to show: the newest checked partial one while a run is going, else the folder's."""
+        with self.lock:
+            if self.state["status"] == "running" and self.partial_html:
+                return self.partial_html
+        return FOLDER / "plans.html"
 
     def start(self, request):
         """Validate the request and start the run; returns None, or the reason it can't start."""
@@ -145,11 +186,14 @@ class Job:
                 return "A solve is already running."
             self.state = {"status": "running", "mode": mode, "horizon": horizon, "started": time.time(),
                           "limit_s": solve_modes.time_limit(mode), "plans": solve_modes.solver_options(mode)["num_iterations"],
-                          "progress": "fetching FPL data and building the model", "lines": []}
+                          "progress": "fetching FPL data and building the model", "lines": [], "partial": 0}
+            self.partial_html = None
+            self._pending = None
         FOLDER.mkdir(parents=True, exist_ok=True)
         for pattern in RUN_FILES:
             for path in FOLDER.glob(pattern):
                 path.unlink()
+        shutil.rmtree(FOLDER / "partial", ignore_errors=True)
         TEAM_FILE.write_text(json.dumps(team, indent=1), encoding="utf-8")
         CONSTRAINTS_FILE.write_text(json.dumps(constraints), encoding="utf-8")
         threading.Thread(target=self._run, args=(mode, horizon), daemon=True).start()
@@ -172,7 +216,7 @@ class Job:
         deadline = time.time() + solve_modes.time_limit(mode)
         try:
             code = self._step(["-m", "fpl_model.optimizer.run_optimizer", "--team", str(TEAM_FILE), "--horizon", str(horizon),
-                               "--mode", mode, "--constraints", str(CONSTRAINTS_FILE), "--out", str(FOLDER)], deadline)
+                               "--mode", mode, "--constraints", str(CONSTRAINTS_FILE), "--out", str(FOLDER), "--partial"], deadline)
             if self.state.get("stopped"):
                 return self._set(status="failed", message=f"Stopped ({self.state['stopped']}).", finished=time.time())
             if code == run_optimizer.INFEASIBLE_EXIT:

@@ -36,6 +36,11 @@ details { margin-top: 4px; font-size: 13px; color: var(--muted); text-align: lef
 summary { cursor: pointer; text-align: center; }
 details p { margin: 4px 0; }
 details b { color: var(--text); font-weight: 400; }
+td.pending { vertical-align: middle; color: var(--muted); font-size: 13px; }
+.spinner { width: 28px; height: 28px; margin: 8px auto; border: 3px solid var(--line); border-top-color: var(--muted);
+           border-radius: 50%; animation: spin 0.9s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
 """
 
 
@@ -86,10 +91,12 @@ def _constraints_line(constraints, inputs):
     return escape(" | ".join(parts), quote=False).replace("&amp;raquo;", "&raquo;")
 
 
-def write_html(path, plans, base, inputs, constraints, mode="deep", measured=None):
+def write_html(path, plans, base, inputs, constraints, mode="deep", measured=None, pending=0):
+    """pending: plans still being solved, drawn as loading columns after the finished ones."""
     gws = inputs["gws"]
     rows = sorted(plans)
     colours = {n: PLAN_COLOURS[i % len(PLAN_COLOURS)] for i, n in enumerate(rows)}
+    waiting = list(range(len(rows) + 1, len(rows) + 1 + pending))
 
     heads = ""
     for n in rows:
@@ -99,9 +106,13 @@ def write_html(path, plans, base, inputs, constraints, mode="deep", measured=Non
             f'<th><div style="color:{colours[n]}"><div class="plan-name">PLAN {n}</div><div class="plan-score">{plan["objective"]:.1f}</div></div>'
             f'<div class="plan-meta">{gain:+.1f} vs no moves</div></th>'
         )
+    for n in waiting:
+        heads += f'<th><div class="plan-name" style="color:{PLAN_COLOURS[(n - 1) % len(PLAN_COLOURS)]}">PLAN {n}</div><div class="plan-meta">solving&hellip;</div></th>'
     body = ""
     for i, gw in enumerate(gws):
         cells = "".join(_cell(plans[n]["weeks"][i], inputs) for n in rows)
+        if i == 0:
+            cells += "".join(f'<td class="pending" rowspan="{len(gws)}"><div class="spinner"></div>Solving plan {n}</td>' for n in waiting)
         body += f'<tr><th class="gw">GW{gw}</th>{cells}</tr>'
 
     title = f"GW{gws[0]}-{gws[-1]} plans"
@@ -113,7 +124,7 @@ def write_html(path, plans, base, inputs, constraints, mode="deep", measured=Non
         f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'
         f"<title>{title}</title><style>{STYLE}</style></head><body>"
         f'<div class="wrap"><h1>{title}</h1><p class="sub">{subtitle}</p>'
-        f'<table><colgroup><col class="gw">{"<col>" * len(rows)}</colgroup>'
+        f'<table><colgroup><col class="gw">{"<col>" * (len(rows) + pending)}</colgroup>'
         f"<thead><tr><th></th>{heads}</tr></thead><tbody>{body}</tbody></table></div></body></html>"
     )
     path.write_text(page, encoding="utf-8")

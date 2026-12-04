@@ -22,6 +22,7 @@
   let source = keep.get("solver.source") || "id";
   const hold = [], avoid = [], moves = [];
   let polling = null;
+  let shownPartial = -1;  // the number of finished plans on screen during a run (-1: none drawn yet)
 
   const player = (id) => state.players.find((p) => p.id === id);
   const label = (p) => `${p.name} (${p.team} ${p.pos})`;
@@ -177,6 +178,7 @@
     const result = await post("/api/solver/solve", body);
     if (!result.ok) { notice("s-run-msg", result.message); return; }
     $("s-result").hidden = true;
+    shownPartial = -1;
     poll();
     setTimeout(() => $("s-progress").scrollIntoView({ behavior: "smooth", block: "start" }), 300);
   }
@@ -205,13 +207,33 @@
     $("s-cancel").hidden = !running;
     $("s-log").textContent = (job.lines || []).join("\n");
     notice("s-run-msg", job.status === "failed" ? job.message : "");
-    if (job.status === "done") showResult(job.last);
+    if (job.status === "done") { shownPartial = -1; showResult(job.last); }
+    else if (running) showPartial(job);
+    else if (shownPartial >= 0) { shownPartial = -1; $("s-result").hidden = true; }
   }
 
-  function showResult(last) {
-    if (!last) { $("s-result").hidden = true; return; }
-    $("s-result-head").textContent = `${last.mode[0].toUpperCase()}${last.mode.slice(1)} solve, GW${last.gws[0]}–${last.gws[1]}, ` +
-      `${last.plans} plan${last.plans === 1 ? "" : "s"}, finished ${last.solved_utc} UTC.`;
+  // While solving: loading columns, then each plan as soon as it is solved and replay-checked.
+  function showPartial(job) {
+    const ready = job.partial || 0;
+    if (ready === shownPartial) return;
+    shownPartial = ready;
+    $("s-result-head").textContent = `${job.mode[0].toUpperCase()}${job.mode.slice(1)} solve, ${job.horizon} week${job.horizon === 1 ? "" : "s"}: ` +
+      `${ready} of ${job.plans} plan${job.plans === 1 ? "" : "s"} ready.`;
+    const waiting = $("s-waiting");
+    if (ready === 0) {
+      waiting.style.setProperty("--n", job.plans);
+      waiting.innerHTML = Array.from({ length: job.plans }, (_, i) =>
+        `<div><b>Plan ${i + 1}</b><div class="s-spinner"></div>Solving…</div>`).join("");
+      waiting.hidden = false;
+      $("s-plans").hidden = true;
+    } else {
+      waiting.hidden = true;
+      loadPlans();
+    }
+    $("s-result").hidden = false;
+  }
+
+  function loadPlans() {
     const frame = $("s-plans");
     // follow the plans page's height, which changes when a week's "Team" row is opened
     frame.onload = () => {
@@ -221,6 +243,15 @@
       new ResizeObserver(fit).observe(page);
     };
     frame.src = `/solver/plans?t=${Date.now()}`;
+    frame.hidden = false;
+  }
+
+  function showResult(last) {
+    if (!last) { $("s-result").hidden = true; return; }
+    $("s-result-head").textContent = `${last.mode[0].toUpperCase()}${last.mode.slice(1)} solve, GW${last.gws[0]}–${last.gws[1]}, ` +
+      `${last.plans} plan${last.plans === 1 ? "" : "s"}, finished ${last.solved_utc} UTC.`;
+    $("s-waiting").hidden = true;
+    loadPlans();
     $("s-result").hidden = false;
   }
 

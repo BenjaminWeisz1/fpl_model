@@ -9,7 +9,7 @@ fpl_model/optimizer/solver_jobs.py (one at a time, in the background):
     POST /api/solver/solve   squad, horizon, mode, chips, hold / avoid / moves -> starts the job
     GET  /api/solver/job     the job's status and progress (polled)
     POST /api/solver/cancel
-    GET  /solver/plans       the last run's replay-checked plans.html
+    GET  /solver/plans       the last run's replay-checked plans.html (while solving: the plans finished so far)
 site/data/ is written by part 3 (run_site_export.py) and never edited by hand. Ctrl+C stops the server.
 Run it by path: this folder is named "site", so it is not imported as a package (it would shadow Python's
 own site module).
@@ -56,7 +56,7 @@ class Handler(SimpleHTTPRequestHandler):
         elif path == "/api/solver/job":
             self._json(solver_jobs.JOB.status())
         elif path == "/solver/plans":
-            plans = solver_jobs.FOLDER / "plans.html"
+            plans = solver_jobs.JOB.plans_page()
             if not plans.exists():
                 self.send_error(404)
                 return
