@@ -14,7 +14,7 @@ ratio computed directly from career history:
 
 The stage runs in five steps, each a function: load_inputs() reads the data files, prepare_player_stats() builds the
 match rows the loop learns from, build_initial_ratings() the starting ratings from transfers.csv,
-smooth_ratings_and_mae() the smoothing loop, and final_ratings_frame() the output table, which main() writes.
+smooth_ratings() the smoothing loop, and final_ratings_frame() the output table, which main() writes.
 Importing the module reads no file. Settings come from fpl_model.config (the GOAL_MODEL_* variables).
 
     python -m fpl_model.player_ratings.build_player_ratings
@@ -561,7 +561,7 @@ class LoopContext:
     move: MoveTable | None = None
 
 
-def smooth_ratings_and_mae(player_stats, concede_lu, ctx: LoopContext):
+def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
     second_season_df, initial_ratings_df = ctx.priors.second_season, ctx.priors.initial
     pu_single, role, move = ctx.single_positions, ctx.role, ctx.move
 
@@ -570,12 +570,9 @@ def smooth_ratings_and_mae(player_stats, concede_lu, ctx: LoopContext):
         return (prior['NPG/90'], prior['Assists/90'])
 
     ratings = {}
-    total_npg_error = 0.0
-    total_ast_error = 0.0
-    established_npg_error = 0.0
-    established_ast_error = 0.0
-    total_weight = 0.0
-    established_weight = 0.0
+    total_npg_sq = 0.0   # squared error of match npxG / xAG, predicted before each match (the project's scoring rule)
+    total_ast_sq = 0.0
+    n_rows = 0
     player_stats["PriorMatches"] = player_stats.groupby("Player").cumcount()
 
     youth_keys = set(zip(ctx.priors.youth["Player"], ctx.priors.youth["Season"]))
@@ -703,13 +700,9 @@ def smooth_ratings_and_mae(player_stats, concede_lu, ctx: LoopContext):
             role_extra = (pred_goals_90 * h_g / _role_mult(o1_g, role.k_npg_up, role.k_npg_down),
                           pred_ast_90 * h_a / _role_mult(o1_a, role.k_ast_up, role.k_ast_down), m1_g, m1_a)
 
-        if size > 10:
-            established_npg_error += abs(npxg90 - pred_goals_90) * weight
-            established_ast_error += abs(xag90 - pred_ast_90) * weight
-            established_weight += weight
-        total_npg_error += abs(npxg90 - pred_goals_90) * weight
-        total_ast_error += abs(xag90 - pred_ast_90) * weight
-        total_weight += weight
+        total_npg_sq += ((npxg90 - pred_goals_90) * weight) ** 2
+        total_ast_sq += ((xag90 - pred_ast_90) * weight) ** 2
+        n_rows += 1
 
         if PREMATCH_LOG:
             prematch_rows.append((player, row["Team"], opp, venue, int(m_id), row["Data_Source"],
@@ -769,9 +762,10 @@ def smooth_ratings_and_mae(player_stats, concede_lu, ctx: LoopContext):
                              f"check his transfers.csv rows (§185)")
         ratings[player] = (g_rating, a_rating)
 
-    mae_npg = total_npg_error / total_weight if total_weight else 0.0
-    mae_ast = total_ast_error / total_weight if total_weight else 0.0
-    print(f"MAE npxG: {mae_npg:.4f}  MAE xAG: {mae_ast:.4f}")
+    mse_npg = total_npg_sq / n_rows if n_rows else 0.0
+    mse_ast = total_ast_sq / n_rows if n_rows else 0.0
+    print(f"Squared error per player-match, all seasons: npxG {mse_npg:.5f}  xAG {mse_ast:.5f} "
+          f"(held-out figures: tools/accuracy_report.py)")
     if POS_UPDATE:
         print(f"[§249] entrant position update on (c npxG {POS_UPDATE_C[0]}, xAG {POS_UPDATE_C[1]}, Kpos "
               f"{POS_UPDATE_KPOS:g}): {n_pu_shifted} rows shifted")
@@ -783,7 +777,7 @@ def smooth_ratings_and_mae(player_stats, concede_lu, ctx: LoopContext):
             + (["pred_goals_90_h", "pred_ast_90_h", "M1_npg", "M1_ast"] if role is not None else [])).to_csv(
             PREMATCH_LOG, index=False, encoding="utf-8-sig")
         print(f"Wrote {len(prematch_rows)} pre-match rating rows to {PREMATCH_LOG}")
-    return ratings, mae_npg, mae_ast
+    return ratings, mse_npg, mse_ast
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -896,7 +890,7 @@ def main() -> None:
     ctx = LoopContext(priors=priors, single_positions=inp.single_positions.set_index('Pos'),
                       entrants=entrant_rows(inp.transfers), groups=transfer_groups(inp.transfers),
                       role=role, move=move)
-    final_ratings, _, _ = smooth_ratings_and_mae(playerstats, concede_lookup, ctx)
+    final_ratings, _, _ = smooth_ratings(playerstats, concede_lookup, ctx)
     write_ratings(final_ratings_frame(final_ratings, inp, playerstats, priors))
 
 

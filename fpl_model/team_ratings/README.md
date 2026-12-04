@@ -1,20 +1,42 @@
 # Team ratings
 
 Exponential-smoothing attack and defence ratings for every Premier League
-team, updated match by match from non-penalty goals, and used to forecast
-goals in upcoming fixtures.
+team, updated match by match from a blend of non-penalty xG (80%, red-card adjusted) and non-penalty goals (20%),
+and used to forecast non-penalty goals in upcoming fixtures.
+
+## Accuracy
+
+<!-- accuracy:start (tools/accuracy_report.py) -->
+*Computed 2026-12-04 by `tools/accuracy_report.py`.*
+
+| Held-out season | Matches | MAE, model | MAE, baseline | Log loss better than baseline by |
+|---|---|---|---|---|
+| 2023/24 | 380 | 0.919 | 1.003 | 11.0% |
+| 2024/25 | 380 | 0.904 | 0.956 | 6.5% |
+| 2025/26 | 380 | 0.869 | 0.908 | 2.9% |
+| 2026/27 (to date) | 130 | 0.914 | 0.956 | 4.4% |
+| All four | 1270 | 0.899 | 0.955 | 6.5% |
+
+Non-penalty goals per team-match. Each season is predicted match by match from earlier results only, as the weekly pipeline runs. Baseline: every team at the earlier seasons' average home or away goals. Log loss is the Poisson log loss of the goal counts. The model's four settings (smoothing, xG weight, home advantage, money weight) are today's and were chosen with these seasons available, so the gain is a little flattering.
+<!-- accuracy:end -->
 
 ## Production scripts
 
 ### red_card_adjust.py
 
-Part-1 stage (`--apply`) before the ratings update (CHANGELOG §124, §133). Using the cached Understat shots, it writes
-`NPxG_Adj` for every red-card match: base npxG × a shot-weighted mix of 0.8 for the side with more players and 1.2 for
-the side with fewer. It recomputes from the base every run and leaves matches without a red card untouched; factors go
-to `red_card_factors.csv`. Related tools:
-- `estimate_red_card_factors.py` measures the factors (§134: 0.66 / 1.95).
-- `validate_red_card_variants.py` is the OOT comparison (§135: no gain from changing 0.8 / 1.2).
-- `diagnose_red_card_info.py` tests whether a red card predicts the next match (§137: no).
+Part-1 stage (`--apply`) before the ratings update. Using shot timing (the frozen Understat cache up to 2025/26,
+FotMob shots and dismissal minutes from 2026/27), it writes `NPxG_Adj` for every red-card match: base npxG × a
+shot-weighted mix of 0.8 for the side with more players and 1.2 for the side with fewer. It recomputes from the base
+every run and leaves matches without a red card untouched; factors go to `red_card_factors.csv`. Non-penalty goals
+are not adjusted.
+
+Checks behind 0.8 / 1.2:
+- `estimate_red_card_factors.py`: a man advantage raises a side's npxG per minute about 1.5× and a man down halves
+  it (allowing for team strength, score and time); fully undoing that would take 0.66 / 1.95.
+- `research/team_ratings/validate_red_card_variants.py`: out of time, no adjustment, 0.8 / 1.2, the stronger factors
+  and ignoring post-red minutes all predict goals within 0.03% of each other; none beat 0.8 / 1.2.
+- `research/team_ratings/diagnose_red_card_info.py`: a team that had a player sent off, or whose opponent did, does
+  no better or worse than its ratings predict in its following match.
 
 ### update_team_ratings.py
 
@@ -25,10 +47,14 @@ after every match:
 
 ```
 alpha = 0.045          # smoothing weight per match
-beta = 0.8             # attack/defence split of the update
-home_advantage ≈ 1.084 # multiplicative home-edge on expected goals
-money_weight = 0.3     # weight of the money prior in the blended rating
+beta = 0.8             # weight of NPxG_Adj in the match target; 1 - beta goes to non-penalty goals
+home_advantage ≈ 1.084 # multiplicative factor on the home side's expected goals; the away side gets 2 - it
+money_weight = 0.3     # weight of the money prior when blended in at each season start
 ```
+
+Expected non-penalty goals = attack × (opponent defence ÷ league mean NPG) × venue factor. After the match, attack
+moves toward target ÷ expected (target = 0.8 × NPxG_Adj + 0.2 × NPG of goals scored) and defence the same way on goals
+conceded: rating × (1 − alpha + alpha × target ÷ expected). The printed error is the MAE against actual NPG over every season; held-out accuracy is under Accuracy above.
 
 Money priors (`data/current/lookups/money_priors_by_season.csv`) are team-strength anchors blended
 into the ratings at each season start (promoted teams start at 100% money).
@@ -59,6 +85,14 @@ downstream facet (penalties, clean sheets, bonus simulation) consumes.
 Small helper (imported by the defcon model and others) that determines the
 next round to predict from `match_results.csv` and `fixtures.csv`.
 
+### predicted_scores.py and predicted_table.py
+
+Part-1 charts from `team_ratings_current.csv`: next gameweek's expected score of every fixture
+(`images/next_gameweek/next_gw_predicted_scores.png`) and the predicted final table
+(`images/team_ratings/predicted_table.png`, `data/current/forecasts/predicted_table.csv`). Both add penalties at the
+league rate (`league_rates.penalty_rates()`) to the non-penalty goals; the table adds expected points from every
+remaining fixture (independent Poisson goals) to the points already won.
+
 ## Periodic utilities
 
 - `build_money_priors_lookup.py` — the original one-time extraction of money
@@ -74,8 +108,8 @@ next round to predict from `match_results.csv` and `fixtures.csv`.
 
 ## Experiment and diagnostic scripts
 
-These are measuring tools, not part of the weekly pipeline; none of them
-modifies the production ratings:
+These live in `research/team_ratings/` (see `research/README.md`), not in this folder. They are measuring tools, not
+part of the weekly pipeline; none of them modifies the production ratings. The main ones:
 
 - `ratings_fast.py` — a dict-based port of the production sequential loop
   (~800x faster), with `verify_against_reference()` fidelity checks.

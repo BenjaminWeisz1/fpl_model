@@ -19,8 +19,6 @@ import pandas as pd
 
 from fpl_model import paths
 
-_DATA = paths.CURRENT
-
 alpha = 0.045
 beta = 0.8
 home_advantage = 1.084340351
@@ -37,7 +35,6 @@ def main():
     money_priors = pd.read_csv(MONEY_PRIORS_FILE)
 
     ave_goals = pd.concat([df["Home_NPG"], df["Away_NPG"]]).mean()
-    print(f"Dynamically computed ave_goals: {ave_goals:.5f}")
 
     prior_map = {
         (row["Season"], row["Team"]): (row["Money_GF"], row["Money_GA"])
@@ -53,6 +50,8 @@ def main():
 
     for _, row in df.iterrows():
         season = row["Season"]
+
+        # Blend new season money priors into team ratings at the start of each season
         if season != current_season:
             current_season = season
             season_teams = set(df[df["Season"] == season]["Home"]) | set(df[df["Season"] == season]["Away"])
@@ -67,6 +66,8 @@ def main():
                     ratings.at[i, "Defense_Rating"] = (
                         (1 - money_weight) * ratings.at[i, "Defense_Rating"] + money_weight * money_def
                     )
+
+        # Promoted teams' ratings are based entirely on money priors
         for team in (row["Home"], row["Away"]):
             if team not in ratings["Team"].values:
                 money_atk, money_def = prior_map[(season, team)]
@@ -118,8 +119,10 @@ def main():
     ratings["Rating"] = ratings["Attack_Rating"] - ratings["Defense_Rating"]
     ratings = ratings.sort_values("Rating", ascending=False).reset_index(drop=True)
     ratings.to_csv(CURRENT_RATINGS_FILE, index=False)
+
     print(ratings[["Team", "Attack_Rating", "Defense_Rating", "Rating"]])
-    print(f"\nMean absolute error per team match: {total_error / error_count:.4f}")
+    print(f"\nMean absolute error per team match, all seasons since 2017: {total_error / error_count:.4f} "
+          "(held-out figures: tools/accuracy_report.py)")
     print(f"\nSaved match-level predictions to: {OUT_FILE}")
     print(f"Saved current team ratings to: {CURRENT_RATINGS_FILE}")
 

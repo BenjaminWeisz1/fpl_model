@@ -25,7 +25,7 @@ The stage is `predict.py` (`python -m fpl_model.defcon.predict`), which runs the
 | `features.py` | Position classification and the per-match feature helpers (cameo filters, prior-blended spread, the nearest-neighbour estimator) |
 | `recent_defcon.py` | The causal EW recent rate, shared by training and serving, and the feature schemas |
 | `defender_model.py` | The locked monotonic defender configuration, league-level adjustment and centred isotonic calibrator |
-| `opponent_model.py` | The §149 opponent factor |
+| `opponent_model.py` | The opponent factor `OppFactor` (step 3) |
 | `model_cache.py` | The calibrated-model wrapper, `tune_and_calibrate` and the trained-model cache |
 | `evaluation.py` | Out-of-time metrics: log loss, AUC, Brier and reliability by evidence bucket |
 
@@ -40,7 +40,7 @@ On every run it:
    **transfer priors** for new-to-league arrivals from `transfers.csv`, plus
    recency-weighted opponent/team/venue aggregates. The serving copies of those
    averages (the values used for the forecast) also weight each season by its
-   number of rows (§195); the training copies
+   number of rows (a user decision); the training copies
    keep equal season votes, which tested better.
 3. Trains three classifier heads, all with `random_state=42`:
    - **Defenders**: monotonic histogram gradient boosting (sklearn
@@ -55,19 +55,19 @@ On every run it:
      half-life. Sub-60-minute cameos do not update or age this rate. A new
      transfer prior seeds the recent state at arrival; youth/transfer fallbacks
      use their baseline rate. The raw career average is retained after testing.
-     Since §106, `AvgPer90`, `AvgRaw` and `RecentEWPer90` are expressed at the
+     `AvgPer90`, `AvgRaw` and `RecentEWPer90` are expressed at the
      current league level: each is scaled by last season's mean defender per-90
      over the mean level of the seasons the player's history comes from
      (`defender_model.season_levels` / `level_factors`, shared by training and
      forecasts). The level fell from 9.1 (2017) to 7.3 (2020–21) and recovered;
      without this, long careers lag it and experienced defenders were under-predicted.
-     The defender calibrator is centred isotonic (§107, `defender_model.CenteredIsotonic`):
+     The defender calibrator is centred isotonic (`defender_model.CenteredIsotonic`):
      it interpolates between isotonic block centres, so defenders no longer share
      identical step values.
    - **Midfielders**: random forest
    - **Forwards**: a separate, forward-only random forest (forwards clear
      the threshold far more rarely than midfielders and deserve their own fit)
-   Defender and midfielder heads use `OppFactor` instead of `OpponentAvgStat` (§149): the actions an opponent has conceded ÷ the pre-match expected actions of the
+   Defender and midfielder heads use `OppFactor` instead of `OpponentAvgStat`: the actions an opponent has conceded ÷ the pre-match expected actions of the
    players who faced it, by position group (CB, wide defender, central mid, other mid), half-life 19 opponent matches, shrunk 20 pseudo rows, relative to the league.
    It updates through the season; the old feature used prior seasons only. Shared code: `opponent_model.py`. Forwards keep `OpponentAvgStat`.
 4. Calibrates each head with isotonic regression fitted on out-of-fold
@@ -84,6 +84,21 @@ Minutes scaling: the raw model output is the 90-minute probability; per
 fixture it is rescaled through a negative-binomial survival function
 (r = 3μ, p = 0.75) applied to the expected minutes from the minutes
 forecast.
+
+## Accuracy
+
+<!-- accuracy:start (tools/accuracy_report.py) -->
+*Computed 2026-12-04 by `tools/accuracy_report.py`.*
+
+| Classifier | Held-out season | Rows | Hit rate | Log loss, model | Log loss, baseline | Better by | AUC |
+|---|---|---|---|---|---|---|---|
+| Defenders | 2025/26 | 3886 | 0.221 | 0.4630 | 0.5308 | 12.8% | 0.747 |
+| Midfielders and forwards | 2025/26 | 6839 | 0.151 | 0.3362 | 0.4309 | 22.0% | 0.817 |
+| Defenders | 2026/27 (to date) | 1354 | 0.239 | 0.4768 | 0.5496 | 13.2% | 0.752 |
+| Midfielders and forwards | 2026/27 (to date) | 2398 | 0.143 | 0.3395 | 0.4181 | 18.8% | 0.793 |
+
+Each classifier is trained on the seasons before the held-out one and scored on every appearance in it (the probability of clearing the threshold per 90 minutes; appearances under 60 minutes count as misses). Baseline: every row at the training seasons' hit rate. AUC 0.5 is a coin toss, 1 perfect ranking.
+<!-- accuracy:end -->
 
 ## Outputs
 
@@ -117,20 +132,24 @@ hits unchanged training data. Any edit to a model module (`MODEL_SOURCES` in `mo
 
 - `merge_defcon_into_transfers.py` — merges prior-season defcon data for
   new arrivals into `transfers.csv` (maintains the transfer-prior table).
-- `evaluate_defender_monotonic.py` — the §41 pre-registered defender comparison;
+- `evaluate_defender_monotonic.py` — the pre-registered monotonic defender comparison (below);
   preserves the control before edits, checks exact training-frame cache keys,
   reports held-out metrics and player-cluster bootstrap intervals, and audits
   isolated evidence updates. Evidence is in `experiment_20261020/`.
-- `evaluate_defender_recency.py` (§105, not adopted) and `evaluate_defender_level.py`
-  (§106, adopted) — out-of-time tests on the saved §46 frame, evidence in
+- `evaluate_defender_recency.py` (a different recency weighting, not adopted) and `evaluate_defender_level.py`
+  (the league-level scaling, adopted) — out-of-time tests on the saved simplified-schema frame, evidence in
   `recency_experiment_20261029/` and `level_experiment_20261029/` (the latter also holds
   the pre-edit baseline of `predict.py`, its outputs and model cache).
-- `evaluate_feature_changes.py` — §46 fixed-schema ablations and locked chronological
+- `evaluate_feature_changes.py` — the feature-simplification ablations (below) and locked chronological
   selection/confirmation, with evidence under `feature_experiment_20261020/`.
 
-**Scale warning (§152–§153).** The target is per-90 at the fbref level, not FPL's raw count. Against FPL's real hits at realized minutes, 2025–26, forecasts run: defenders 0.175 v 0.219 actual, midfielders about 0.11 v 0.103, forwards 0.007 v 0.003. A defender correction (factor 1.083) narrowly failed its pre-registered rule; see CHANGELOG §153. Score any new head on FPL hits as well as on the target.
+**Scale warning.** The target is per-90 at the fbref level, not FPL's raw count. Against FPL's real hits at realized minutes, 2025–26, forecasts run: defenders 0.175 v 0.219 actual, midfielders about 0.11 v 0.103, forwards 0.007 v 0.003. A defender correction (factor 1.083) narrowly failed its pre-registered rule (the season-to-season interval touched zero) but was adopted for points by user decision; see Points calibration below. Score any new head on FPL hits as well as on the target.
 
 ## Defender validation, 2026-10-20
+
+This and the next two sections record the October 2026 adoption tests, on an earlier version of the model;
+its current accuracy is under Accuracy above.
+
 
 The replacement passed the pre-registered rule on held-out 2025 and partial 2026
 (GW1–7). Log loss moved 0.482282 → 0.477232 and 0.455699 → 0.453604 respectively.
@@ -144,9 +163,9 @@ cluster log-loss confidence intervals include zero. The evidence supports fixing
 the backwards response with acceptable held-out accuracy, not a proven universal
 accuracy gain. Isotonic calibration still has flat regions and jumps; constraints
 do not guarantee small weekly changes when nuisance/context features or the model
-itself change. See CHANGELOG §41 for the complete decision and limitations.
+itself change.
 
-## Feature simplification, 2026-10-20 (§46)
+## Feature simplification, 2026-10-20
 
 The default defender schema is now `no_std_ew` (15 inputs): no spread input,
 one EW recent rate instead of both recent-five windows, with AvgRaw retained.
@@ -216,9 +235,8 @@ now**. Both LL and Brier improve in each of the three seasons. Across 11,899
 held-out appearances, LL moves .479337 → .469948 and Brier .152891 → .151390;
 paired player-cluster 95% intervals for both differences favor the update.
 ECE worsens in the pooled results, so improved calibration is not claimed.
-Full results and limitations are in CHANGELOG §43 and
-`experiment_20261020/historical_results.json`.
+Full results are in `experiment_20261020/historical_results.json`.
 
 ## Points calibration
 
-Defender forecasts ran under FPL's real `Defensive_Contribution` hits, so `fpl_model/defcon_scaling.py` multiplies a defender's 90-minute mean by 1.083 for defcon points, the defcon charts and `player_ratings.csv`. Bonus keeps the raw mean. It's applied downstream, so this model's own outputs are unchanged. `DEFCON_POINTS_CALIBRATION=0` reverts it; refit it when a season ends (CHANGELOG §153, §159).
+Defender forecasts ran under FPL's real `Defensive_Contribution` hits, so `fpl_model/defcon_scaling.py` multiplies a defender's 90-minute mean by 1.083 for defcon points, the defcon charts and `player_ratings.csv`. Bonus keeps the raw mean. It's applied downstream, so this model's own outputs are unchanged. `DEFCON_POINTS_CALIBRATION=0` reverts it; refit it when a season ends. It was adopted by user decision although it narrowly failed its pre-registered test.

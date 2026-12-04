@@ -8,6 +8,7 @@ Reads player_match_stats.csv and friends from data/current, builds the training 
 three heads out of time (evaluation.py), trains or loads them through the model cache (model_cache.py), then writes
 predictions_defensive.csv and defcon_average_probabilities.csv. See fpl_model/defcon/README.md.
 """
+import json
 import warnings
 
 import numpy as np
@@ -15,7 +16,7 @@ import pandas as pd
 from scipy import optimize as _optimize
 from scipy import stats as _stats
 from sklearn.ensemble import HistGradientBoostingClassifier, RandomForestClassifier
-from sklearn.metrics import log_loss, roc_auc_score
+from sklearn.metrics import brier_score_loss, log_loss, roc_auc_score
 
 from fpl_model import config, paths
 from fpl_model.defcon.defender_model import (
@@ -760,6 +761,27 @@ _DEFENDER_MODEL_NAME = "HGB_MONOTONIC"
 
 
 
+# Held-out scores of every evaluate_oot() split, saved at the end of the run for the READMEs' accuracy tables
+# (tools/accuracy_report.py). The baseline predicts every row at the training seasons' hit rate.
+_OOT_RESULTS = []
+OOT_RESULTS_FILE = paths.VALIDATION / "accuracy" / "defcon_oot.json"
+
+
+def _record_oot(label, y_train, y_val, proba):
+    y_val = np.asarray(y_val, dtype=float)
+    base = np.full(len(y_val), float(np.mean(y_train)))
+    try:
+        auc = float(roc_auc_score(y_val, proba))
+    except ValueError:
+        auc = float("nan")
+    _OOT_RESULTS.append({
+        "label": label, "n": int(len(y_val)), "hit_rate": float(y_val.mean()), "pred_rate": float(np.mean(proba)),
+        "log_loss": float(log_loss(y_val, proba, labels=[0, 1])), "brier": float(brier_score_loss(y_val, proba)),
+        "auc": auc, "base_rate": float(base[0]),
+        "base_log_loss": float(log_loss(y_val, base, labels=[0, 1])), "base_brier": float(brier_score_loss(y_val, base)),
+    })
+
+
 def evaluate_oot(X_train, y_train, X_val, y_val, feature_cols, label, model_name):
     """Train on earlier seasons, evaluate on the most recent season.
     Reports log loss, AUC, Brier score, expected calibration error, and a
@@ -777,6 +799,7 @@ def evaluate_oot(X_train, y_train, X_val, y_val, feature_cols, label, model_name
     # Wrapper handles scaling internally; pass raw validation features.
     proba = calibrated.predict_proba(X_val)[:, 1]
     summary = report_metrics(proba, y_val, X_val, feature_cols, label)
+    _record_oot(label, y_train, y_val, proba)
 
     # Feature importances from the production base model
     base = calibrated.base_model
@@ -823,7 +846,7 @@ evaluate_oot(
     df_def[df_def["Season"] == _SEASON_LAST_FULL]["Target"].values,
     DEF_FEATURE_COLS, f"Defender (Season {_SEASON_LAST_FULL})", _DEFENDER_MODEL_NAME,
 )
-mid_model_a, mid_scaler_a, _sum_mid_a = evaluate_oot(
+mid_model_a, _, _ = evaluate_oot(
     df_mid[df_mid["Season"] < _SEASON_LAST_FULL][MID_FEATURE_COLS].values,
     df_mid[df_mid["Season"] < _SEASON_LAST_FULL]["Target"].values,
     df_mid[df_mid["Season"] == _SEASON_LAST_FULL][MID_FEATURE_COLS].values,
@@ -840,7 +863,7 @@ score_validation(
 )
 
 # Forward-only model under the identical split protocol.
-fwd_model_a, fwd_scaler_a, _sum_fwd_a = evaluate_oot(
+fwd_model_a, _, _ = evaluate_oot(
     df_fwd[df_fwd["Season"] < _SEASON_LAST_FULL][FWD_FEATURE_COLS].values,
     df_fwd[df_fwd["Season"] < _SEASON_LAST_FULL]["Target"].values,
     df_fwd[df_fwd["Season"] == _SEASON_LAST_FULL][FWD_FEATURE_COLS].values,
@@ -855,7 +878,7 @@ fwd_model_a, fwd_scaler_a, _sum_fwd_a = evaluate_oot(
 # pipeline and the model differ. This comparison decides which model
 # serves forwards (see FORWARD_MODEL_SHIPPED).
 _val_fwd_shared = df_mid[(df_mid["Season"] == _SEASON_LAST_FULL) & (df_mid["IsForward"] == 1)]
-_sum_fwd_shared = score_validation(
+score_validation(
     mid_model_a,
     _val_fwd_shared[MID_FEATURE_COLS].values, _val_fwd_shared["Target"].values,
     MID_FEATURE_COLS, f"SHARED mid/fwd model on forward rows (Season {_SEASON_LAST_FULL})")
@@ -893,17 +916,17 @@ _val_b_on_def = df_def[df_def["Season"] >= _SEASON_CURRENT].copy()
 _train_b_mid = df_mid[df_mid["Season"] < _SEASON_CURRENT]
 _val_b_on_mid = df_mid[df_mid["Season"] >= _SEASON_CURRENT].copy()
 
-def_model_b, def_scaler_b, _sum_def_on = evaluate_oot(
+def_model_b, _, _sum_def_on = evaluate_oot(
     _train_b_def[DEF_FEATURE_COLS].values, _train_b_def["Target"].values,
     _val_b_on_def[DEF_FEATURE_COLS].values, _val_b_on_def["Target"].values,
     DEF_FEATURE_COLS, f"Defender (Season {_SEASON_CURRENT}, priors ON)", _DEFENDER_MODEL_NAME,
 )
-mid_model_b, mid_scaler_b, _sum_mid_on = evaluate_oot(
+mid_model_b, _, _sum_mid_on = evaluate_oot(
     _train_b_mid[MID_FEATURE_COLS].values, _train_b_mid["Target"].values,
     _val_b_on_mid[MID_FEATURE_COLS].values, _val_b_on_mid["Target"].values,
     MID_FEATURE_COLS, f"Midfielder/Forward (Season {_SEASON_CURRENT}, priors ON)", "RF_MF",
 )
-fwd_model_b, fwd_scaler_b, _sum_fwd_on = evaluate_oot(
+_, _, _ = evaluate_oot(
     df_fwd[df_fwd["Season"] < _SEASON_CURRENT][FWD_FEATURE_COLS].values,
     df_fwd[df_fwd["Season"] < _SEASON_CURRENT]["Target"].values,
     df_fwd[df_fwd["Season"] >= _SEASON_CURRENT][FWD_FEATURE_COLS].values,
@@ -1050,12 +1073,12 @@ print("\n" + "=" * 60)
 print("TRAINING MODELS")
 print("=" * 60)
 
-def_model, def_scaler, def_model_name = train_and_evaluate(df_def, "Defender", _DEFENDER_MODEL_NAME, DEF_FEATURE_COLS)
-mid_model, mid_scaler, mid_model_name = train_and_evaluate(df_mid, "Midfielder/Forward", "RF_MF", MID_FEATURE_COLS)
+def_model, _, _ = train_and_evaluate(df_def, "Defender", _DEFENDER_MODEL_NAME, DEF_FEATURE_COLS)
+mid_model, _, _ = train_and_evaluate(df_mid, "Midfielder/Forward", "RF_MF", MID_FEATURE_COLS)
 # Forward production model -- trained unconditionally so the weekly
 # head-to-head stays honest and the serving switch can be flipped without
 # code changes (see FORWARD_MODEL_SHIPPED).
-fwd_model, fwd_scaler, fwd_model_name = train_and_evaluate(df_fwd, "Forward", "RF_FWD", FWD_FEATURE_COLS)
+fwd_model, _, _ = train_and_evaluate(df_fwd, "Forward", "RF_FWD", FWD_FEATURE_COLS)
 
 # All nine trainings (six validation-battery + three production) are
 # done; entries left over from earlier runs used superseded training
@@ -1335,8 +1358,6 @@ def _invert_mu(prob, k, lo=1e-6, hi=60):
         return lo if f(lo) < 0 else hi
 
 
-GW_COL = "Round"
-
 minutes_probs = pd.read_csv(paths.current_file("minutes_probabilities.csv", root=_DATA), encoding="utf-8-sig")
 minutes_lookup = {}
 for _, mrow in minutes_probs.iterrows():
@@ -1502,3 +1523,9 @@ avg_out.to_csv(paths.current_file("defcon_average_probabilities.csv", root=_DATA
 print(f"\nWrote {len(avg_out)} players to defcon_average_probabilities.csv")
 print("Mean Defcon by position:")
 print(avg_out.groupby("Pos")["Defcon"].agg(["count", "mean"]).round(4).to_string())
+
+OOT_RESULTS_FILE.parent.mkdir(parents=True, exist_ok=True)
+OOT_RESULTS_FILE.write_text(json.dumps({"season_last_full": _SEASON_LAST_FULL, "season_current": _SEASON_CURRENT,
+                                        "forward_model_shipped": bool(_fwd_ships), "splits": _OOT_RESULTS},
+                                       indent=1), encoding="utf-8")
+print(f"Wrote {len(_OOT_RESULTS)} held-out scores to {OOT_RESULTS_FILE.relative_to(paths.ROOT)}")
