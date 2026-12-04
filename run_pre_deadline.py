@@ -5,8 +5,7 @@ minutes and the penalty share are reasonably settled.
 Everything here turns the ratings produced by part 1 (``run_post_gameweek.py``)
 into per-player, per-gameweek predicted points:
 
-    Sofascore import/build/status (with set-piece and keeper tables) -> set-piece, shot-stopping and finishing charts
-      -> minutes probabilities
+    Sofascore import/build/status -> minutes probabilities
       -> fixture goal predictions -> penalty predictions
       -> residual BPS baseline -> pass-band rates -> simulation features -> bonus simulation
       -> predicted points -> part-2 heatmaps
@@ -14,6 +13,9 @@ into per-player, per-gameweek predicted points:
 Manual inputs it expects to be up to date: data/current/manual/minutes.csv (the FPL
 Review expected-minutes forecast), data/current/manual/review_pk_share.xlsx (cleaned
 by clean_penalty_share_paste.py) and data/current/manual/fixtures.csv.
+
+The EDA charts (set pieces, keeper shot-stopping, finishing) are not part of the
+week: run_eda.py rebuilds their tables and draws them on demand (CHANGELOG §267).
 
 Run locally (from anywhere -- paths are resolved relative to this file):
     python run_pre_deadline.py
@@ -37,22 +39,6 @@ STAGES = [
         "label": "Sofascore import, build and status (non-halting)",
         "script": SCRIPTS / "fetch" / "sofascore_weekly.py",
         "args": ["pipeline"],
-        "summary_files": [],
-    },
-    # Exploratory chart from the Sofascore set-piece tables; skips when they are missing.
-    {
-        "label": "Set-piece creators chart (EDA)",
-        "script": SCRIPTS / "eda" / "set_piece_takers.py",
-        "summary_files": [],
-    },
-    {
-        "label": "Goalkeeper shot-stopping chart (EDA)",
-        "script": SCRIPTS / "eda" / "keeper_shot_stopping.py",
-        "summary_files": [],
-    },
-    {
-        "label": "Finishing chart (EDA)",
-        "script": SCRIPTS / "eda" / "player_finishing.py",
         "summary_files": [],
     },
     {
