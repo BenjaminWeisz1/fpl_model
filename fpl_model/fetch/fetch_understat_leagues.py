@@ -31,7 +31,6 @@ import requests
 
 from fpl_model import config, paths
 
-_ROOT = paths.ROOT
 LEAGUE_CACHE = paths.RAW / "understat" / "league"
 MANIFEST = paths.RAW / "understat" / "league" / "manifest_leagues.json"
 

@@ -17,12 +17,10 @@ Writes data/validation/team_ratings_oot/promoted_learning_report.txt + _summary.
 """
 import json
 from datetime import datetime
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-_HERE = Path(__file__).resolve().parent
 from research.team_ratings.evaluate_team_ratings_oot import DEFAULT_CUTOFFS, EPS, OUT_DIR, load_inputs  # noqa: E402
 from research.team_ratings.odds_prior_team_ratings import EARLY_N, PARAMS, per_match_ll, promoted_by_season, tier_mean
 from research.team_ratings.ratings_fast import fast_run, frozen_predict_fast  # noqa: E402

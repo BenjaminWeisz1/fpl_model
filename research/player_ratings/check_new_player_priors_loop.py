@@ -18,7 +18,6 @@ from fpl_model import paths
 from research.player_ratings import validate_new_player_priors as v  # noqa: E402
 
 D = v.DIR
-KEY = ["Player", "Team", "Opponent", "Venue", "MatchID", "Season"]
 
 
 def load(name):

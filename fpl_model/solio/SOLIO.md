@@ -17,6 +17,12 @@ come from FPL Review. Benchmark only, never a model input or target.
    [IO.File]::WriteAllText((Resolve-Path $dir).Path + "\solio_baselines.csv", (Get-Clipboard -Raw), (New-Object Text.UTF8Encoding $false))
    ```
 
+   If the clipboard no longer holds the CSV (the user copied something meanwhile; seen 2026-11-25, CHANGELOG §264),
+   don't write it: replace the snippet's last two lines with a download of the same text
+   (`Blob` + `<a download="solio_baselines_GW<nn>_capture.csv">`), check the file starts with `fpl_id,fpl_code,name`,
+   write it to the same path as UTF-8 without BOM and delete the download. This route leaves the clipboard alone, so
+   it can be used from the start. If the user's Solio tab is outside Claude's tab group, open Solio in a new tab of
+   Claude's own: Chrome shares the sign-in, and choosing Baselines in the view dropdown is fine.
 4. Write `capture.json` beside it: `{"captured_utc": "<now, ISO UTC>", "first_gameweek_shown": <N>, "view": "Projections > Baselines"}`.
 5. Run `python -m fpl_model.solio.clean_solio_baselines` (part 2 also runs it) and check it prints
    `usable_for_comparison: True`.

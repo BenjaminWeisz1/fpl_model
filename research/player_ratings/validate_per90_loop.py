@@ -20,7 +20,6 @@ import pandas as pd
 from fpl_model import paths
 from research.player_ratings.validate_opponent_lookup import paired
 
-ROOT = paths.ROOT
 DIR = paths.VALIDATION / "per90_loop_20261028"
 N_BOOT, SEED = 5000, 42
 BANDS = [0, 45, 70, 85, 200]

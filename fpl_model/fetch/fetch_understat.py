@@ -57,8 +57,6 @@ import requests
 
 from fpl_model import config, paths
 
-_ROOT = paths.ROOT
-_DATA = paths.CURRENT
 RAW_DIR = paths.RAW / "understat"
 LEAGUE_CACHE = paths.RAW / "understat" / "league"
 MATCH_CACHE = paths.RAW / "understat" / "matches"

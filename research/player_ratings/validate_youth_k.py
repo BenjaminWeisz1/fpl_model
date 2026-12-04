@@ -15,7 +15,6 @@ import pandas as pd
 from fpl_model import paths
 from research.player_ratings.validate_prior_k import TARGETS, boot_diff, entrants, sq_errors  # noqa: E402
 
-ROOT = paths.ROOT
 OUT = paths.VALIDATION / "youth_k_20261030"
 GRID = ["2", "4", "6", "8", "10", "13", "16"]
 

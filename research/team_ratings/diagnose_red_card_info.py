@@ -15,7 +15,6 @@ import statsmodels.formula.api as smf
 
 from fpl_model import paths
 
-ROOT = paths.ROOT
 DATA = paths.CURRENT
 OUT = paths.VALIDATION / "red_card_20261030"
 

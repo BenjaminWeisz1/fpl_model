@@ -17,7 +17,6 @@ import pandas as pd
 
 from fpl_model import paths
 
-ROOT = paths.ROOT
 DATA = paths.CURRENT
 DIR = paths.VALIDATION / "inactivity_shrink_20261029"
 LOG = paths.VALIDATION / "inactivity_shrink_20261029" / "baseline_log.csv"

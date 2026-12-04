@@ -3,7 +3,6 @@ One factor per head, fitted on one FPL-era season's held-out rows, tested on the
 Run: python -u -X utf8 -m research.defcon.evaluate_points_calibration
 """
 import json
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -11,9 +10,6 @@ from scipy.optimize import brentq
 from sklearn.metrics import log_loss
 
 from fpl_model import paths
-
-HERE = Path(__file__).resolve().parent
-ROOT = paths.ROOT
 from fpl_model.defcon_scaling import nb_sf, prob_at_minutes
 
 OUT = paths.VALIDATION / "defcon_overnight_20261031"

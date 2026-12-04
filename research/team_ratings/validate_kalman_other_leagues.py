@@ -25,7 +25,6 @@ from research.team_ratings.evaluate_team_ratings_oot import CS_PEN_GOAL_MULT, lo
 from research.team_ratings.kalman_team_ratings import add_match_indices, kalman_run
 from research.team_ratings.ratings_fast import fast_run, frozen_predict_fast
 
-ROOT = paths.ROOT
 LEAGUE_DIR = paths.RAW / "understat" / "league"
 OUT = paths.VALIDATION / "kalman_other_leagues_20261102"
 

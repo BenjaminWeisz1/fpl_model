@@ -32,14 +32,12 @@ Writes data/validation/team_ratings_oot/odds_prior_report.txt + _summary.json.
 """
 import json
 from datetime import datetime
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 from scipy.optimize import least_squares
 from scipy.stats import poisson
 
-_HERE = Path(__file__).resolve().parent
 from fpl_model.fetch.fetch_football_data import load_season
 from research.team_ratings.evaluate_team_ratings_oot import (
     CS_PEN_GOAL_MULT,

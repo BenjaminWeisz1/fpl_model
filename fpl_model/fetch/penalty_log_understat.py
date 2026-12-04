@@ -38,8 +38,6 @@ from fpl_model.fetch import penalty_reconcile
 from fpl_model.fetch.fetch_fotmob_matches import FIRST_SEASON as FOTMOB_FIRST_SEASON
 from fpl_model.fetch.fetch_fotmob_matches import SHOTS_OUT as FOTMOB_SHOTS
 
-_ROOT = paths.ROOT
-_DATA = paths.CURRENT
 MATCH_CACHE = paths.RAW / "understat" / "matches"
 POSITIONS_FILE = paths.current_file("understat_match_positions.csv", root=paths.CURRENT)
 CROSSWALK_FILE = paths.current_file("player_match_positions.csv", root=paths.CURRENT)

@@ -19,12 +19,10 @@ Run (after fpl_model/fetch/fetch_clubelo.py):
     python -m research.team_ratings.elo_prior_team_ratings
 Writes data/validation/team_ratings_oot/elo_prior_report.txt + _summary.json.
 """
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-_HERE = Path(__file__).resolve().parent
 from fpl_model.fetch.fetch_clubelo import load_season_elo
 from research.team_ratings.evaluate_team_ratings_oot import beta, load_inputs
 from research.team_ratings.odds_prior_team_ratings import evaluate, promoted_by_season

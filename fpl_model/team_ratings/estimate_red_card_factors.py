@@ -26,7 +26,6 @@ from fpl_model.team_ratings.red_card_adjust import (  # noqa: E402
     team_map,
 )
 
-ROOT = paths.ROOT
 OUT = paths.VALIDATION / "red_card_20261030"
 CLOCK = (15, 30, 45, 60, 75)
 CUTOFFS = (2023, 2024, 2025, 2026)

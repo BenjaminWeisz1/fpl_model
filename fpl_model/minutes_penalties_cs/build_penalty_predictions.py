@@ -17,8 +17,6 @@ from fpl_model import paths
 from fpl_model.forecast_horizon import GAMEWEEKS  # noqa: E402  (the forecast window, set in one place)
 from fpl_model.league_rates import check_minutes_round, penalty_rates, recorded_clock_scale  # noqa: E402
 
-_DATA = paths.CURRENT
-
 PEN_ATTEMPTS_PER_NPG, _ = penalty_rates()  # computed (§181)
 PTS_PER_GOAL = {"G": 10, "D": 6, "M": 5, "F": 4}
 

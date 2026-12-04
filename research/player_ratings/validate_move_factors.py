@@ -17,7 +17,6 @@ from fpl_model import paths
 from fpl_model.player_ratings.role_shares import role_table
 from research.player_ratings import validate_role_move_error as vm
 
-ROOT = paths.ROOT
 OUT = paths.VALIDATION / "move_factors_20261101"
 BUILD = "fpl_model.player_ratings.build_player_ratings"
 KEYS = ["Season", "Team", "Opponent", "Venue", "Player"]

@@ -17,7 +17,6 @@ import pandas as pd
 from fpl_model import paths
 from research.player_ratings.validate_opponent_lookup import paired
 
-ROOT = paths.ROOT
 DIR = paths.VALIDATION / "npxg_penalty_20261028"
 BASE = paths.VALIDATION / "opponent_lookup_20261028"
 VALUES = ["NPG_Rating_Pre", "Assist_Rating_Pre", "npxg90", "pred_goals_90", "xag90", "pred_ast_90", "weight"]

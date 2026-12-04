@@ -22,7 +22,6 @@ import pandas as pd
 
 from fpl_model import paths
 
-ROOT = paths.ROOT
 DIR = paths.VALIDATION / "season_fix_20261028"
 KEY = ["Player", "Team", "Opponent", "Venue", "MatchID", "Data_Source"]
 

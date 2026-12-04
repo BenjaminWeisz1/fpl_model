@@ -17,7 +17,6 @@ import pandas as pd
 from fpl_model import paths
 from research.player_ratings.validate_prior_k import OOT_PRIORS, boot_diff, entrants  # noqa: E402
 
-ROOT = paths.ROOT
 DATA = paths.CURRENT
 LOG = paths.VALIDATION / "prior_k_20261029" / "log_k16.csv"
 OUT = paths.VALIDATION / "youth_prior_20261029"

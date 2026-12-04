@@ -15,7 +15,6 @@ import statsmodels.api as sm
 
 from fpl_model import paths
 
-ROOT = paths.ROOT
 OUT = paths.VALIDATION / "calibration_diag_20261030"
 LOG = Path(sys.argv[1]) if len(sys.argv) > 1 else OUT / "log.csv"
 TARGETS = {"npxG": ("npxg90", "pred_goals_90", "NPG_Rating_Pre"), "xAG": ("xag90", "pred_ast_90", "Assist_Rating_Pre")}

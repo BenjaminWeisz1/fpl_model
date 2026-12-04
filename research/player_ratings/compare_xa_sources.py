@@ -17,7 +17,6 @@ import pandas as pd
 
 from fpl_model import paths
 
-ROOT = paths.ROOT
 DATA = paths.CURRENT
 OUT = paths.VALIDATION / "xa_sources_20261029"
 K = ["Season", "Team", "Opponent", "Venue"]

@@ -39,15 +39,11 @@ from fpl_model.keeper_saves import (
     save_fixture_reference,
 )
 
-_DATA = paths.CURRENT
-
 MINUTES_PROBS_FILE = paths.current_file("minutes_probabilities.csv", root=paths.CURRENT)
 SIM_FEATURES_FILE = paths.current_file("simulation_features.csv", root=paths.CURRENT)
 PENALTY_FILE = paths.current_file("penalty_predictions.csv", root=paths.CURRENT)
 BONUS_FILE = paths.current_file("bonus_predictions.csv", root=paths.CURRENT)
 PLAYERS_CURRENT_FILE = paths.current_file("players_current.csv", root=paths.CURRENT)
-PLAYER_MATCH_STATS_FILE = paths.current_file("player_match_stats.csv", root=paths.CURRENT)
-PLAYER_MATCH_POSITIONS_FILE = paths.current_file("player_match_positions.csv", root=paths.CURRENT)
 TEAM_RATINGS_HISTORY_FILE = paths.current_file("team_ratings_history.csv", root=paths.CURRENT)
 
 OUT_FILE = paths.current_file("predicted_points.csv", root=paths.CURRENT)

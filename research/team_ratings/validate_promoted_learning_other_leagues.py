@@ -32,7 +32,6 @@ from research.team_ratings.validate_kalman_other_leagues import (  # noqa: E402
     team_ll,
 )
 
-ROOT = paths.ROOT
 OUT = paths.VALIDATION / "promoted_learning_other_leagues_20261115"
 LEAGUES = ("Bundesliga", "La_liga", "Ligue_1", "RFPL", "Serie_A")
 SCORED = tuple(range(2015, 2026))      # 2014 = each frame's first season

@@ -13,9 +13,6 @@ import pandas as pd
 from scipy import stats
 
 from fpl_model import config, paths
-
-_DATA = paths.CURRENT
-
 from fpl_model.league_rates import (  # noqa: E402
     RECORDED_TEAM_MINUTES,
     check_minutes_round,

@@ -46,8 +46,6 @@ import numpy as np
 import pandas as pd
 
 from fpl_model import paths
-
-ROOT = paths.ROOT
 from fpl_model.atomic_write import to_csv_atomic  # noqa: E402
 from fpl_model.league_rates import mean_npg, penalty_rates  # noqa: E402
 

@@ -35,15 +35,63 @@ downloads, then imported offline by `sofascore_weekly.py`. It never makes HTTP r
    is true: no errors, every cached lineup is built, and the cache is at most 2 rounds behind
    FPL. Otherwise they keep the §64 baseline. Steps 3 and `build` can still be run by hand.
 
+**How Claude collects (as run on 2026-11-25, CHANGELOG §264; ~40 min for a round plus player pages):**
+1. Run the weekly plan (`sofascore_weekly plan`; output starts with a BOM, read with `utf-8-sig`); it exits 255 when
+   work is listed. Only before an EDA run (`run_eda.py`, §267) also run `sofascore_keepers plan` and
+   `sofascore_finishing plan` and collect their player pages; weekly, skip them (~25 min of the 40).
+2. In a new tab of Claude's own group, open the round URL directly, then save `document.body.innerText` as a capture
+   with transport `chrome_normal_navigation_download` (the label earlier tab captures used). Import it and plan again:
+   only then are the match pages listed.
+3. Collect every other listed URL with the in-page collector below, started from that same sofascore.com tab and
+   left in front (hidden tabs throttle timers). `plan` always re-lists the current round page and every
+   current-season player page, so drop what was just captured. Check `window.__cap` for progress and errors.
+4. Import. A new finisher or keeper only gets his history pages listed after his seasons page is imported: plan once
+   more and collect those too.
+
+```js
+const ROUTES = [/* paths after https://www.sofascore.com/api/v1, e.g. "/event/16363654/lineups" */];
+const BASE = "https://www.sofascore.com/api/v1";
+window.__cap = {total: ROUTES.length, done: 0, ok: 0, errors: [], running: true};
+const nameFor = r => { let m;
+  if ((m = r.match(/^\/event\/(\d+)\/(lineups|comments|shotmap)$/))) return `${m[2]}_${m[1]}`;
+  if ((m = r.match(/^\/player\/(\d+)\/unique-tournament\/(\d+)\/season\/(\d+)\/statistics\/overall$/))) return `playerstats_${m[1]}_${m[2]}_${m[3]}`;
+  if ((m = r.match(/^\/player\/(\d+)\/statistics\/seasons$/))) return `playerseasons_${m[1]}`;
+  return "other"; };
+const sleep = ms => new Promise(res => setTimeout(res, ms));
+(async () => {
+  const fr = document.createElement("iframe");
+  fr.style.cssText = "width:10px;height:10px;position:fixed;bottom:0;right:0;opacity:0.01";
+  document.documentElement.appendChild(fr);
+  for (const r of ROUTES) {
+    const t0 = Date.now();
+    try {
+      const loaded = new Promise((res, rej) => { fr.onload = res; setTimeout(() => rej(new Error("timeout")), 30000); });
+      fr.src = BASE + r; await loaded;
+      const text = fr.contentDocument.body.innerText; JSON.parse(text);
+      const now = new Date().toISOString();
+      const env = {capture_version: 1, url: BASE + r, retrieved_at: now, transport: "chrome_iframe_navigation_download", dom_text: text};
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([JSON.stringify(env)], {type: "application/json"}));
+      a.download = `sofascore_capture_${nameFor(r)}_${now.replace(/[-:TZ.]/g, "").slice(0, 17)}.json`;
+      document.documentElement.appendChild(a); a.click(); a.remove(); window.__cap.ok++;
+    } catch (e) { window.__cap.errors.push({route: r, error: String(e)}); }
+    window.__cap.done++;
+    const wait = 6200 - (Date.now() - t0); if (wait > 0) await sleep(wait);
+  }
+  window.__cap.running = false;
+})();
+```
+
 **Set-piece tables (CHANGELOG §257):** the commentary and shot map are frozen under
 `data/raw/sofascore/comments/<season>/` and `shotmap/<season>/` by the same import (a changed
 re-capture is refused as `cache_revision`, follower counts aside). `pipeline` then runs
 `sofascore_set_pieces.py`, which writes `data/current/sourced/sofascore_set_piece_events.csv`
 (every corner won, free kick won and set-piece shot; the taker where Sofascore names one) and
-`sofascore_player_on_pitch.csv`. Sofascore names the taker only for set pieces that ended in a
+`sofascore_player_on_pitch.csv`. Since §267 that build runs in `run_eda.py` (`sofascore_weekly eda-tables`), not in
+`pipeline`. Sofascore names the taker only for set pieces that ended in a
 shot (the assister, or the shooter for direct free kicks and penalties), never the side of a
 corner. Missing feeds are a warning (`set_piece_feeds_missing`) and never change
-`usable_for_model`. The next part-2 stage draws `images/set_pieces/set_piece_xa_top30.png`
+`usable_for_model`. `run_eda.py` draws `images/set_pieces/set_piece_xa_top30.png`
 (`fpl_model/eda/set_piece_takers.py`).
 
 **Goalkeepers' player pages (CHANGELOG §258):** `python -u -X utf8 -m fpl_model.fetch.sofascore_keepers plan`
@@ -51,16 +99,16 @@ lists, for each team's starting keeper (most FPL Review xMins over the next five
 `/player/{id}/statistics/seasons` page and every `/player/{id}/unique-tournament/{ut}/season/{sid}/statistics/overall`
 page from 2021/22 that is not cached yet, plus current-season pages, which change weekly. Capture them like the
 match pages (`sofascore_capture_*` downloads); `import` freezes them under `data/raw/sofascore/players/<id>/`
-(a changed page replaces the file and keeps the old one as `.revision.<ns>`), and `pipeline` builds
+(a changed page replaces the file and keeps the old one as `.revision.<ns>`), and `run_eda.py` builds
 `data/current/sourced/sofascore_keeper_seasons.csv`. A new starting keeper needs his seasons page imported first;
-`plan` then lists his stats pages. The part-2 stage `fpl_model/eda/keeper_shot_stopping.py` draws
+`plan` then lists his stats pages. Then `fpl_model/eda/keeper_shot_stopping.py` draws
 `images/goalkeepers/shot_stopping.png`.
 
 **Finishers' player pages (CHANGELOG §259):** `python -u -X utf8 -m fpl_model.fetch.sofascore_finishing plan` lists
 the same pages for the top 100 midfielders and forwards by predicted points and the top 10 defenders by
 non-penalty goal rating predicted over 100 minutes in the next five gameweeks (~224 current-season pages a week, plus
-a new entrant's seasons page and history). `import` freezes them as above; `pipeline` builds
-`data/current/sourced/sofascore_player_finishing_seasons.csv` and the part-2 stage `fpl_model/eda/player_finishing.py`
+a new entrant's seasons page and history). `import` freezes them as above; `run_eda.py` builds
+`data/current/sourced/sofascore_player_finishing_seasons.csv` and `fpl_model/eda/player_finishing.py`
 draws `images/finishing/` (`finishing_top30.png`, `finishing_top_midfielders.png`, `finishing_top_forwards.png`, `finishing_top50_midfielders.png`).
 
 **Manual fallback (without Claude):** open each URL from `plan`, save the page with

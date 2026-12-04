@@ -14,7 +14,6 @@ an expected value, not a simulation of how ratings would move.
 
     python -u -X utf8 -m fpl_model.team_ratings.predicted_table
 """
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -23,8 +22,6 @@ from scipy.stats import poisson
 
 from fpl_model import paths
 
-_HERE = Path(__file__).resolve().parent
-_ROOT = paths.ROOT
 _DATA = paths.CURRENT
 
 from fpl_model.fetch.team_name_map import to_fbref_name  # noqa: E402

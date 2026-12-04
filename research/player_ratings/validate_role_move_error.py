@@ -13,7 +13,6 @@ import pandas as pd
 
 from fpl_model import paths
 
-ROOT = paths.ROOT
 DATA = paths.CURRENT
 OUT = paths.VALIDATION / "role_move_error_20261101"
 LOG = paths.VALIDATION / "role_move_error_20261101" / "prematch_log.csv"

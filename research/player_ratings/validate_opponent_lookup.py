@@ -23,11 +23,9 @@ import pandas as pd
 
 from fpl_model import paths
 
-ROOT = paths.ROOT
 DIR = paths.VALIDATION / "opponent_lookup_20261028"
 KEY = ["Player", "Team", "Opponent", "Venue", "MatchID", "Data_Source"]
 VALUES = ["NPG_Rating_Pre", "Assist_Rating_Pre", "npxg90", "pred_goals_90", "xag90", "pred_ast_90", "weight"]
-AVG_CONCEDED = 1.32023
 HOME_ADVANTAGE = 1.084340351
 N_BOOT, SEED = 5000, 42
 

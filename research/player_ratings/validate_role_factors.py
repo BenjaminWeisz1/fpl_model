@@ -16,7 +16,6 @@ import pandas as pd
 from fpl_model import paths
 from fpl_model.player_ratings.role_shares import LINE_RATES_FILE, LINES, role_table
 
-ROOT = paths.ROOT
 OUT = paths.VALIDATION / "role_factors_20261101"
 BUILD = "fpl_model.player_ratings.build_player_ratings"
 BASE_LOG = paths.VALIDATION / "role_move_error_20261101" / "prematch_log.csv"

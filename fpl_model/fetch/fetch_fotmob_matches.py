@@ -62,7 +62,6 @@ from fpl_model import (
 from fpl_model.atomic_write import to_csv_atomic  # noqa: E402
 from fpl_model.fetch.fetch_understat import _mapped_position  # noqa: E402
 
-_ROOT = paths.ROOT
 _DATA = paths.CURRENT
 RAW = paths.RAW / "fotmob" / "matches"
 CURRENT_SEASON = league_rates.current_season()

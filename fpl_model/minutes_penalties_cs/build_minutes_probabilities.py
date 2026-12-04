@@ -29,8 +29,6 @@ sys.stderr.reconfigure(errors="replace")
 from fpl_model.forecast_horizon import GAMEWEEKS  # noqa: E402  (the forecast window, set in one place)
 from fpl_model.player_availability import status_conflicts  # noqa: E402
 
-_DATA = paths.CURRENT
-
 MINUTES_FILE = paths.current_file("minutes.csv", root=paths.CURRENT)
 NAME_COL = "Name"
 

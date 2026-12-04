@@ -7,8 +7,6 @@ import numpy as np
 import pandas as pd
 
 from fpl_model import paths
-
-ROOT = paths.ROOT
 from fpl_model.defcon_scaling import DEFENDER_POINTS_FACTOR, nb_sf, prob_at_minutes
 
 SRC = paths.VALIDATION / "defcon_team_aggregates_20261102" / "predictions_D.csv.gz"

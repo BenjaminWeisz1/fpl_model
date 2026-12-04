@@ -13,14 +13,12 @@ which only part 2 has, so part 1 uses the league penalty rate, as clean sheets a
     python -u -X utf8 -m fpl_model.team_ratings.predicted_scores
 """
 import sys
-from pathlib import Path
 
 import pandas as pd
 import requests
 
 from fpl_model import paths
 
-_HERE = Path(__file__).resolve().parent
 _DATA = paths.CURRENT
 
 from fpl_model.league_rates import current_season, mean_npg, penalty_rates  # noqa: E402

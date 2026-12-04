@@ -18,7 +18,6 @@ import pandas as pd
 from fpl_model import paths
 from research.player_ratings.validate_opponent_lookup import paired
 
-ROOT = paths.ROOT
 DIR = paths.VALIDATION / "sub_uplift_20261028"
 # Same-data control: the production code with GOAL_MODEL_SUB_UPLIFT=0, run on the same inputs as the
 # candidate. (The first scoring used the 20:50 Experiment D log, which predates the 22:04 team-ratings

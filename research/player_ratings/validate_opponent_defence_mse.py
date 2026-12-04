@@ -18,7 +18,6 @@ import pandas as pd
 from fpl_model import paths
 from research.player_ratings.validate_opponent_lookup import N_BOOT, SEED, finals, mae, paired
 
-ROOT = paths.ROOT
 DIR = paths.VALIDATION / "opponent_defence_mse_20261029"
 BASELINE = paths.VALIDATION / "inactivity_shrink_20261029" / "baseline_log.csv"
 TARGETS = {"npxG": ("npxg90", "pred_goals_90"), "xAG": ("xag90", "pred_ast_90")}

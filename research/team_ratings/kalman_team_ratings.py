@@ -160,7 +160,6 @@ from research.team_ratings.tune_team_ratings import CUTOFFS, build_context, fmt_
 
 # §21 noise-band reference points, fixed for the skepticism assessment.
 NOISE_BAND_LL = 0.001
-NOISE_BAND_N = 292
 
 EARLY_N = 5  # per-team match number within season: "early" = first 5
 

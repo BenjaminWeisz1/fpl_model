@@ -18,7 +18,6 @@ import pandas as pd
 
 from fpl_model import paths
 
-ROOT = paths.ROOT
 DATA = paths.CURRENT
 OUT = paths.VALIDATION / "sub_uplift_20261028"
 KEY = ["Season", "Team", "Opponent", "Venue", "Player"]

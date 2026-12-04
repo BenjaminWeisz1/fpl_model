@@ -32,7 +32,6 @@ import requests
 from fpl_model import config, paths
 from fpl_model.fetch.fetch_football_data import FIRST_SEASON, load_season
 
-_ROOT = paths.ROOT
 RAW_DIR = paths.RAW / "clubelo"
 MIRROR_FILE = paths.RAW / "clubelo_mirror" / "EloRatings.csv"
 SOURCE = config.get("CLUBELO_SOURCE")

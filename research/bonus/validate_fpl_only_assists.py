@@ -31,7 +31,6 @@ LOCAL_RENAMES = {"James Mcatee": "James McAtee"}
 WINDOW = 38
 K = 10.0
 N_BOOT, SEED = 5000, 42
-POSITIONS = acc.POSITIONS
 VOLUMES = ["rebound_rate", "pens_rate"]
 
 

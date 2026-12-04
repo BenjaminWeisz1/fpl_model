@@ -16,7 +16,6 @@ import json
 import math
 import threading
 import time
-from pathlib import Path
 
 import highspy
 import numpy as np
@@ -25,7 +24,6 @@ from ortools.sat.python import cp_model
 
 from fpl_model import paths
 
-_HERE = Path(__file__).resolve().parent
 BENCH = paths.OPTIMIZER / "benchmark"
 OBJ_SCALE = 10**4
 ITB_STEP = 10  # itb in £0.1m units

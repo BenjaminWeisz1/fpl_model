@@ -2,7 +2,6 @@
 Run after build_absence_frame.py: python -u -X utf8 -m research.absence.validate_absence
 """
 import json
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -11,8 +10,6 @@ import statsmodels.formula.api as smf
 from sklearn.linear_model import Ridge
 
 from fpl_model import paths
-
-HERE = Path(__file__).resolve().parent
 from research.absence import build_absence_frame as B
 
 OUT, DATA = B.OUT, B.DATA

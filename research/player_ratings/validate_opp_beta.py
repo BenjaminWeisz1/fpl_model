@@ -15,7 +15,6 @@ import pandas as pd
 from fpl_model import paths
 from research.player_ratings.validate_prior_k import boot_diff  # noqa: E402
 
-ROOT = paths.ROOT
 OUT = paths.VALIDATION / "opp_beta_20261030"
 GRID = ["0.5", "0.6", "0.7", "0.8", "0.9", "1.0"]
 TARGETS = {"npxG": ("npxg90", "pred_goals_90"), "xAG": ("xag90", "pred_ast_90")}

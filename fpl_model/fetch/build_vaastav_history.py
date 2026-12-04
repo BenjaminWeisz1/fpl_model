@@ -30,7 +30,6 @@ from scipy.optimize import linear_sum_assignment
 from fpl_model import paths
 from fpl_model.fetch.build_position_crosswalk import name_similarity
 
-_ROOT = paths.ROOT
 RAW = paths.RAW / "vaastav"
 _DATA = paths.CURRENT
 OUT_FILE = paths.current_file("vaastav_player_match_history.csv", root=paths.CURRENT)

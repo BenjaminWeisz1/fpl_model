@@ -15,8 +15,6 @@ import pandas as pd
 
 from fpl_model import paths
 
-_DATA = paths.CURRENT
-
 MAIN_TRANSFERS_FILE = paths.current_file("transfers.csv", root=paths.CURRENT)
 DEFCON_TRANSFERS_FILE = paths.SOURCED / "defcon_transfers.csv"  # the separate Player,Season,Pos,Minutes,Defcon file
 

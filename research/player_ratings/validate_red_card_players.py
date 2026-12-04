@@ -15,7 +15,6 @@ import pandas as pd
 from fpl_model import paths
 from research.player_ratings.validate_prior_k import boot_diff  # noqa: E402
 
-ROOT = paths.ROOT
 OUT = paths.VALIDATION / "red_card_20261030" / "player"
 TARGETS = {"npxG": ("npxg90", "pred_goals_90"), "xAG": ("xag90", "pred_ast_90")}
 LIMIT = 0.0005

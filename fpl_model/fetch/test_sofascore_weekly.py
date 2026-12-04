@@ -171,6 +171,21 @@ class PipelineTests(Base):
         build.assert_not_called()
         self.assertTrue(result['usable_for_model'])
 
+    def test_pipeline_leaves_eda_tables_to_run_eda(self):
+        """§267: the keeper, finishing and set-piece tables are built on demand, not weekly."""
+        self.fixtures([(1, 'Arsenal', 'Everton')])
+        write_csv(self.data / 'sofascore_player_match_stats.csv', [], ['Season', 'Event_ID_Sofascore'])
+        with patch.object(w.keepers, 'build') as kb, patch.object(w.finishing, 'build') as fb, \
+                patch.object(w.sp, 'build') as sb:
+            w.pipeline(self.raw, self.data, self.inbox)
+            kb.assert_not_called()
+            fb.assert_not_called()
+            sb.assert_not_called()
+            self.assertEqual(w.eda_tables(self.raw, self.data), [])
+            kb.assert_called_once()
+            fb.assert_called_once()
+            sb.assert_called_once()
+
 
 if __name__ == '__main__':
     unittest.main()

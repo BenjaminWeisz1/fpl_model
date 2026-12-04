@@ -31,7 +31,6 @@ import pandas as pd
 from fpl_model import paths
 from research.bonus.validate_bonus_calibration import SLOT_POSITION
 
-ROOT = paths.ROOT
 DATA = paths.CURRENT
 OUT_DIR = paths.VALIDATION / "sofascore_component_screen_20261028"
 SEASONS = range(2018, 2025)

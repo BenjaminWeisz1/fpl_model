@@ -8,7 +8,6 @@ from unittest import mock
 
 import pandas as pd
 
-HERE = Path(__file__).resolve().parent
 import pipeline_stages  # noqa: E402
 from fpl_model.atomic_write import to_csv_atomic  # noqa: E402
 from fpl_model.match_order import chrono_order  # noqa: E402

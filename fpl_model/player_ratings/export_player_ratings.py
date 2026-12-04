@@ -36,8 +36,6 @@ from fpl_model import paths
 from fpl_model.defcon_scaling import points_prob_at_90  # noqa: E402
 from fpl_model.player_availability import with_availability  # noqa: E402
 
-_DATA = paths.CURRENT
-
 RATINGS_FILE = paths.current_file("player_goal_assist_ratings.csv", root=paths.CURRENT)
 DEFCON_FILE = paths.current_file("defcon_average_probabilities.csv", root=paths.CURRENT)
 PLAYERS_CURRENT_FILE = paths.current_file("players_current.csv", root=paths.CURRENT)

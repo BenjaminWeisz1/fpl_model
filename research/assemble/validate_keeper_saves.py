@@ -4,7 +4,6 @@ Walk-forward test, rate error at realized minutes. Test only; no production writ
 Run: python -u -X utf8 -m research.assemble.validate_keeper_saves
 """
 import json
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -13,7 +12,6 @@ from scipy.special import gammaln
 
 from fpl_model import paths
 
-HERE = Path(__file__).resolve().parent
 ROOT = paths.ROOT
 from fpl_model.assemble.build_predicted_points import expected_points_per_three_saves  # noqa: E402
 

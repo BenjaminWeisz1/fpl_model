@@ -16,7 +16,6 @@ import pandas as pd
 from fpl_model import paths
 from research.player_ratings.validate_prior_k import OOT_PRIORS, TARGETS, boot_diff, sq_errors  # noqa: E402
 
-ROOT = paths.ROOT
 DATA = paths.CURRENT
 OUT = paths.VALIDATION / "return_blend_20261029"
 GRID = ["0", "1000", "2500", "5000", "10000", "25000", "inf"]

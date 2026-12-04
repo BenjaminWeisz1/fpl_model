@@ -14,9 +14,10 @@ by normal Chrome navigation and saved as downloads (CHANGELOG §66):
           Model stages may use Sofascore only when usable_for_model is true
           (built, valid, at most MAX_LAG rounds behind).
   pipeline  the run_pre_deadline.py stage: import, build only when cached lineups
-          are missing from the output, rebuild the set-piece tables
-          (sofascore_set_pieces.py), then status. Never halts; problems are
+          are missing from the output, then status. Never halts; problems are
           recorded in sofascore_status.json.
+  eda-tables  rebuilds the EDA-only tables (keeper seasons, finishing seasons,
+          set pieces) from the cache; run by run_eda.py on demand, not weekly (§267).
 
 Each finished match has three pages: lineups, plus commentary (`/event/{id}/comments`)
 and shot map (`/event/{id}/shotmap`) for the set-piece tables. The two set-piece feeds
@@ -34,7 +35,7 @@ document.body.innerText. Manual saves: the raw page JSON named
 (data/validation/sofascore_revision_check_20261028). See SOFASCORE.md.
 
 Run locally:
-    python -m fpl_model.fetch.sofascore_weekly plan | import | build | status
+    python -m fpl_model.fetch.sofascore_weekly plan | import | build | status | eda-tables
 """
 import argparse
 import hashlib
@@ -313,6 +314,12 @@ def pipeline(raw, data, inbox):
             print('Sofascore build: outputs already current, skipped')
     except Exception as exc:  # build raises before replacing any good output
         errors.append(f'build failed: {type(exc).__name__}: {exc}')
+    return status(raw, data, errors, warnings)
+
+
+def eda_tables(raw, data):
+    """Rebuild the tables only the EDA charts read; returns the warnings (never raises). §267: not weekly."""
+    warnings = []
     try:  # keeper season table: supplementary, so problems are warnings only
         summary = keepers.build(raw, data)
         print(f"Sofascore keepers: {summary['rows']} keeper-season rows")
@@ -329,7 +336,7 @@ def pipeline(raw, data, inbox):
               f"{summary['unpaired_shots']} unpaired shots, {len(summary['unmatched_assisters'])} unmatched assisters")
     except Exception as exc:
         warnings.append(f'set-piece build failed: {type(exc).__name__}: {exc}')
-    return status(raw, data, errors, warnings)
+    return warnings
 
 
 def status(raw, data, errors=(), warnings=()):
@@ -366,7 +373,7 @@ def status(raw, data, errors=(), warnings=()):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('action', choices=['plan', 'import', 'build', 'status', 'pipeline'])
+    p.add_argument('action', choices=['plan', 'import', 'build', 'status', 'pipeline', 'eda-tables'])
     p.add_argument('--raw', type=Path, default=f.RAW)
     p.add_argument('--data', type=Path, default=f.DATA)
     p.add_argument('--inbox', type=Path, default=INBOX)
@@ -377,6 +384,10 @@ def main(argv=None):
         result = import_inbox(a.raw, a.inbox)
     elif a.action == 'build':
         result = build(a.raw, a.data)
+    elif a.action == 'eda-tables':
+        for message in eda_tables(a.raw, a.data):
+            print('WARNING: ' + message)
+        return 0
     else:
         result = pipeline(a.raw, a.data, a.inbox) if a.action == 'pipeline' else status(a.raw, a.data)
         lag = result.get('lag_rounds')

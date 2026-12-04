@@ -131,7 +131,6 @@ from fpl_model.team_ratings.update_team_ratings import alpha, beta, home_advanta
 # two in step if it ever changes.
 CS_PEN_GOAL_MULT = 1 + PEN_ATTEMPTS_PER_NPG * 0.79
 
-_DATA = paths.CURRENT
 MATCH_RESULTS_FILE = paths.current_file("match_results.csv", root=paths.CURRENT)
 MONEY_PRIORS_FILE = paths.current_file("money_priors_by_season.csv", root=paths.CURRENT)
 HISTORY_FILE = paths.current_file("team_ratings_history.csv", root=paths.CURRENT)

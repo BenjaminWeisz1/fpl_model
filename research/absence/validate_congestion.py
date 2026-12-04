@@ -4,15 +4,12 @@ difference minus the pre-match rating prediction. Run: python -u -X utf8 -m rese
 """
 import json
 import re
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
 import statsmodels.formula.api as smf
 
 from fpl_model import paths
-
-HERE = Path(__file__).resolve().parent
 from research.absence import build_absence_frame as B
 
 OUT, DATA = B.OUT, B.DATA

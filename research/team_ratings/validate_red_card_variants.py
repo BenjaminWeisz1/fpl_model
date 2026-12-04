@@ -19,7 +19,6 @@ import pandas as pd
 from fpl_model import paths
 from fpl_model.team_ratings import red_card_adjust as rca  # noqa: E402
 
-ROOT = paths.ROOT
 VAL = paths.VALIDATION / "red_card_20261030"
 OUT = paths.VALIDATION / "red_card_20261030" / "variants"
 HARNESS = "research.team_ratings.evaluate_team_ratings_oot"

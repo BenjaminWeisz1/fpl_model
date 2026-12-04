@@ -12,7 +12,6 @@ import pandas as pd
 
 from fpl_model import paths
 
-ROOT = paths.ROOT
 DATA = paths.CURRENT
 MATCHES = paths.RAW / "understat" / "matches"
 OUT = paths.VALIDATION / "set_piece_diagnostic_20261103"

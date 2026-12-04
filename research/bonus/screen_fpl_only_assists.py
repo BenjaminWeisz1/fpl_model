@@ -22,7 +22,6 @@ from research.bonus import validate_bonus_accounting as acc
 from research.bonus import validate_bonus_calibration as calibration
 
 OUT_DIR = calibration.ROOT / "data" / "validation" / "fpl_only_assists_20261028"
-POSITIONS = acc.POSITIONS
 # Sofascore spellings not yet rebuilt after §88's player_match_stats renames
 LOCAL_RENAMES = {"James Mcatee": "James McAtee"}
 MIN_SPLIT = 600  # minutes per half for the split-half check

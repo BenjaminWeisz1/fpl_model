@@ -48,7 +48,6 @@ import pandas as pd
 from fpl_model import paths
 
 _ROOT = paths.ROOT
-_DATA = paths.CURRENT
 _ARCHIVE = paths.ARCHIVE
 
 CURRENT_SEASON = 2026  # bump manually each new season

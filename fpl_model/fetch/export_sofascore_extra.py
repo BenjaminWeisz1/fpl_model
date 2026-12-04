@@ -12,7 +12,6 @@ import pandas as pd
 
 from fpl_model import paths
 
-ROOT = paths.ROOT
 RAW = paths.RAW / "sofascore" / "matches"
 DATA = paths.CURRENT
 SKIP = {"ratingVersions", "statisticsType"}

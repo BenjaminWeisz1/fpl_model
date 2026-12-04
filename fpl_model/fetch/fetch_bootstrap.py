@@ -13,7 +13,6 @@ from fpl_model.atomic_write import to_csv_atomic  # noqa: E402
 from fpl_model.fetch.team_name_map import to_fbref_name
 
 BOOTSTRAP_URL = "https://fantasy.premierleague.com/api/bootstrap-static/"
-_DATA = paths.CURRENT
 OUT_FILE = paths.current_file("players_current.csv", root=paths.CURRENT)
 OVERRIDES_FILE = paths.current_file("web_name_overrides.csv", root=paths.CURRENT)
 DEADLINES_FILE = paths.current_file("gameweek_deadlines.csv", root=paths.CURRENT)

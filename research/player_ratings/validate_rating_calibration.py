@@ -3,7 +3,6 @@ python -u -X utf8 -m research.player_ratings.validate_rating_calibration
 """
 import json
 import sys
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -11,8 +10,6 @@ from sklearn.isotonic import IsotonicRegression
 
 from fpl_model import paths
 
-HERE = Path(__file__).resolve().parent
-ROOT = paths.ROOT
 LOG = paths.VALIDATION / "prematch_bonus_history_20261030" / "player_ratings_prematch.csv"
 sys.argv = [sys.argv[0], str(LOG)]
 from research.player_ratings import validate_rating_shrink as S

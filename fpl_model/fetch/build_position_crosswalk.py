@@ -65,7 +65,6 @@ from fpl_model.atomic_write import to_csv_atomic  # noqa: E402
 from fpl_model.fetch.fetch_fotmob_matches import POSITIONS_OUT as FOTMOB_FILE
 from fpl_model.fetch.player_identity import Registry
 
-_ROOT = paths.ROOT
 _DATA = paths.CURRENT
 PMS_FILE = paths.current_file("player_match_stats.csv", root=paths.CURRENT)
 UP_FILE = paths.current_file("understat_match_positions.csv", root=paths.CURRENT)

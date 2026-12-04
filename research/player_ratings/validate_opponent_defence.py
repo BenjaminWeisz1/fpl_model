@@ -21,7 +21,6 @@ import pandas as pd
 from fpl_model import paths
 from research.player_ratings.validate_opponent_lookup import HOME_ADVANTAGE, N_BOOT, SEED, finals, mae, paired
 
-ROOT = paths.ROOT
 DIR = paths.VALIDATION / "opponent_defence_20261028"
 TARGETS = (("npxg90", "pred_goals_90"), ("xag90", "pred_ast_90"))
 

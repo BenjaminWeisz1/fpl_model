@@ -21,7 +21,6 @@ import pandas as pd
 
 from fpl_model import paths
 
-_DATA = paths.CURRENT
 MATCH_RESULTS_FILE = paths.current_file("match_results.csv", root=paths.CURRENT)
 PLAYER_STATS_FILE = paths.current_file("player_match_stats.csv", root=paths.CURRENT)
 SEASON = 2025

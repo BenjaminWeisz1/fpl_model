@@ -12,7 +12,6 @@ from scipy.special import gammaln
 
 from fpl_model import paths
 
-ROOT = paths.ROOT
 DATA = paths.CURRENT
 OUT = paths.VALIDATION / "conversion_xgot_20261101"
 KEY = ["Season", "Team", "Opponent", "Venue"]

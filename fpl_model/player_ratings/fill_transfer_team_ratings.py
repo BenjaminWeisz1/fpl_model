@@ -22,8 +22,6 @@ import pandas as pd
 
 from fpl_model import paths
 
-_DATA = paths.CURRENT
-
 TRANSFERS_FILE = paths.current_file("transfers.csv", root=paths.CURRENT)
 TRANSFERS_PLAYER_COL = "Player"
 TRANSFERS_SEASON_COL = "Season"

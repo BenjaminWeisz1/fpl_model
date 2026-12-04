@@ -19,7 +19,6 @@ adds nothing and a double counts both games. data/optimizer/GW<nn>/fixture_diffi
 """
 import json
 import os
-from pathlib import Path
 
 import matplotlib
 
@@ -33,7 +32,6 @@ import requests  # noqa: E402
 from matplotlib.patches import FancyBboxPatch  # noqa: E402
 from sklearn.cluster import KMeans  # noqa: E402
 
-_HERE = Path(__file__).resolve().parent
 _ROOT = paths.ROOT
 _DATA = paths.CURRENT
 _IMAGES = paths.IMAGES / "fdr"
