@@ -33,6 +33,7 @@ Outputs:
   images/next_gameweek/next_gw_goal_involvement.png
   images/next_gameweek/next_gw_defcon.png
   images/next_gameweek/next_gw_predicted_points.png
+  images/next_gameweek/next_gw_free_hit.png
   (next_gw_predicted_scores.png is drawn in part 1 by fpl_model/team_ratings/predicted_scores.py)
 
 """
@@ -94,7 +95,6 @@ _PLAYERS_CURRENT = paths.current_file("players_current.csv", root=paths.CURRENT)
 ACTIVE_XMINS_PER_GW = 20  # charts show players averaging more than this per forecast gameweek
 _SIM_FEATURES    = paths.current_file("simulation_features.csv", root=paths.CURRENT)
 _PENALTIES       = paths.current_file("penalty_predictions.csv", root=paths.CURRENT)
-_FIXTURE_GOALS   = paths.current_file("fixture_goal_predictions.csv", root=paths.CURRENT)
 GAMEWEEK_HORIZON = 5
 
 # Which input files each part needs (checked up front in main()).
@@ -186,7 +186,8 @@ def _render_heatmap(df: pd.DataFrame, sort_col: str, display_cols: list,
                     show_legend: bool = True,
                     color_range: dict = None,
                     top_n: int = _TOP_N, panels: int = 1,
-                    footnote: str = "") -> None:
+                    footnote: str = "",
+                    group_col: str = None, groups: dict = None) -> None:
     """Render a single leaderboard-style heatmap PNG (team-ratings.png look).
 
     Layout: bold left-aligned title + grey subtitle + separator rule, a
@@ -211,6 +212,9 @@ def _render_heatmap(df: pd.DataFrame, sort_col: str, display_cols: list,
     int_cols   -- columns shown as whole numbers (counts).
     subtitle    -- grey explainer line under the title.
     footnote    -- optional small grey text under the table (method, source); empty draws nothing.
+    group_col, groups -- side-by-side panels, one per group: *groups* maps each value of *group_col* to its
+                    label, in panel order. Each panel shows that group's top *top_n*, ranked from 1, with the
+                    label as the first column's header; the colour scale stays shared across panels.
     """
     (_OUT_DIR / filename).parent.mkdir(parents=True, exist_ok=True)
     sorted_df = (df.dropna(subset=[sort_col])
@@ -241,12 +245,28 @@ def _render_heatmap(df: pd.DataFrame, sort_col: str, display_cols: list,
         if col in show_df.columns:
             col_maxes[col] = show_df[col].max()
 
-    # Now slice to top N.
-    show_df = show_df.head(top_n).reset_index(drop=True)
-    norm_df = norm_all.head(top_n).reset_index(drop=True)
-    n = len(show_df)
-    # panels > 1 splits the rows into side-by-side tables (1-25 | 26-50) under one title.
-    rows_per = -(-n // panels)
+    if group_col:
+        # One panel per group, each that group's top N; rank restarts at 1 in every panel.
+        keep = [list(sorted_df.index[sorted_df[group_col] == g][:top_n]) for g in groups]
+        show_df = show_df.loc[sum(keep, [])].reset_index(drop=True)
+        norm_df = norm_all.loc[sum(keep, [])].reset_index(drop=True)
+        starts = np.concatenate([[0], np.cumsum([len(k) for k in keep])])
+        panel_rows = [range(starts[i], starts[i + 1]) for i in range(len(keep))]
+        rank_base = list(starts[:-1])
+        panel_labels = [str(lbl).upper() for lbl in groups.values()]
+        panels = len(keep)
+        n = len(show_df)
+        rows_per = max(len(k) for k in keep)
+    else:
+        # Now slice to top N.
+        show_df = show_df.head(top_n).reset_index(drop=True)
+        norm_df = norm_all.head(top_n).reset_index(drop=True)
+        n = len(show_df)
+        # panels > 1 splits the rows into side-by-side tables (1-25 | 26-50) under one title.
+        rows_per = -(-n // panels)
+        panel_rows = [range(p * rows_per, min(n, (p + 1) * rows_per)) for p in range(panels)]
+        rank_base = [0] * panels
+        panel_labels = [str(all_cols[0]).upper()] * panels
 
     # ── Variable-width columns via pcolormesh ──────────────────────────
     # Meta columns are sized to fit their content; data columns share
@@ -269,7 +289,8 @@ def _render_heatmap(df: pd.DataFrame, sort_col: str, display_cols: list,
     for j, mc in enumerate(meta_cols):
         vals = show_df[mc].astype(str)
         longest = max(vals.str.len().max(), len(mc))
-        content = max(longest * _CELL_CW, len(str(mc)) * _HDR_CW)
+        header_len = max(len(lbl) for lbl in panel_labels) if j == 0 else len(str(mc))
+        content = max(longest * _CELL_CW, header_len * _HDR_CW)
         if j == 0:                                  # rank + name column
             meta_widths.append(0.08 + _RANK_W + content + 0.10)
         else:
@@ -319,7 +340,9 @@ def _render_heatmap(df: pd.DataFrame, sort_col: str, display_cols: list,
     base_edges = x_edges
     for p in range(panels):
         x_edges = base_edges + p * (panel_w + _PANEL_GAP)
-        rows = range(p * rows_per, min(n, (p + 1) * rows_per))
+        rows = panel_rows[p]
+        if not len(rows):
+            continue
         # Data columns: colour-scaled cells with white gridlines.
         ax.pcolormesh(x_edges[n_meta:], y_edges[:len(rows) + 1], norm_df.values[rows.start:rows.stop],
                       cmap=cmap, vmin=0.0, vmax=1.0,
@@ -337,7 +360,7 @@ def _render_heatmap(df: pd.DataFrame, sort_col: str, display_cols: list,
             cy = r - rows.start + 0.5
             # First meta column: rank (muted grey) + name (bold), left-aligned.
             if n_meta:
-                ax.text(name_x, cy, str(r + 1), ha="left", va="center",
+                ax.text(name_x, cy, str(r - rank_base[p] + 1), ha="left", va="center",
                         fontsize=_FONTSIZE_RANK, color=_C_RANK)
                 ax.text(name_x + _RANK_W, cy, str(show_df.iloc[r, 0]),
                         ha="left", va="center", fontsize=_FONTSIZE_CELL,
@@ -370,7 +393,7 @@ def _render_heatmap(df: pd.DataFrame, sort_col: str, display_cols: list,
         # Column headers: meta (uppercase, muted grey) and data (bold black).
         hdr_y = _hy(15 + hdr_extra / 2)
         if n_meta:
-            ax.text(name_x, hdr_y, str(all_cols[0]).upper(), ha="left",
+            ax.text(name_x, hdr_y, panel_labels[p], ha="left",
                     va="center", fontsize=_FONTSIZE_METAHDR,
                     fontweight="bold", color=_C_MUTED)
             for c in range(1, n_meta):
@@ -484,10 +507,6 @@ def _render_scores(df: pd.DataFrame, title: str, filename: str,
     plt.close(fig)
     print(f"  Saved {path.relative_to(_OUT_DIR.parent).as_posix()}  ({n} fixtures)")
 
-
-# Display names for the predicted-scores chart (data files use fbref-style short forms).
-_TEAM_DISPLAY = {"Manchester Utd": "Manchester United", "Newcastle Utd": "Newcastle United",
-                 "Nott'ham Forest": "Nottingham Forest"}
 
 
 # ── Charts ─────────────────────────────────────────────────────────────────────
@@ -624,15 +643,133 @@ def predicted_points_charts() -> None:
                         bold_max_cols=gw_cols if pos is None else None)
 
 
+def _next_gw_opponents(all_sim: pd.DataFrame, team_short: dict) -> pd.DataFrame:
+    """Next-gameweek fixture of every player in *all_sim*: Player (Web_Name), Team (short code), Opponent ("HUL (H)",
+    or "—" without a fixture). *all_sim* holds the next gameweek's simulation_features.csv rows."""
+    ctx = all_sim[["Web_Name", "Team", "Opponent", "Venue"]].copy()
+    ctx["Opponent"] = ctx["Opponent"].map(team_short).fillna(ctx["Opponent"])
+    venue_code = ctx["Venue"].map({"Home": "H", "Away": "A"})
+    invalid_venue = ctx["Opponent"].notna() & venue_code.isna()
+    if invalid_venue.any():
+        values = sorted(ctx.loc[invalid_venue, "Venue"].astype(str).unique())
+        raise ValueError(f"Unknown fixture venue value(s): {values}")
+    ctx["Opponent"] = np.where(ctx["Opponent"].notna(),
+                               ctx["Opponent"].astype(str) + " (" + venue_code.fillna("") + ")", "—")
+    ctx["Team"] = ctx["Team"].map(team_short).fillna(ctx["Team"])
+    return ctx.rename(columns={"Web_Name": "Player"})[["Player", "Team", "Opponent"]]
+
+
+def _next_gw_points(team_short: dict, all_next_gw: pd.DataFrame) -> tuple:
+    """(predicted_points.csv rows of active G/D/M/F players with the next gameweek's column as Points and their
+    Opponent, or None without a gameweek column; the next round's column name)."""
+    pts = pd.read_csv(_PREDICTED_PTS, encoding="utf-8-sig")
+    pts = pts[pts["Pos"].isin(["G", "D", "M", "F"])].copy()
+    active = _active_players()
+    pts = pts[pts[["Player", "Team"]].apply(tuple, axis=1).isin(active)].copy()
+    pts = pts.merge(_next_gw_opponents(all_next_gw, team_short), on=["Player", "Team"], how="left",
+                    validate="many_to_one")
+    pts["Opponent"] = pts["Opponent"].fillna("—")
+    pcols = list(pts.columns)
+    gw_cols = sorted((c for c in pcols[pcols.index("Price") + 1: pcols.index("Total")] if str(c).isdigit()), key=int)
+    if not gw_cols:
+        return None, None
+    # The first gameweek column is the next round.
+    return pts.rename(columns={gw_cols[0]: "Points"}), gw_cols[0]
+
+
+_POS_BANDS = (("F", "FORWARDS"), ("M", "MIDFIELDERS"), ("D", "DEFENDERS"), ("G", "GOALKEEPER"))  # top to bottom
+
+
+def free_hit_chart(pts: pd.DataFrame, round_num: int) -> None:
+    """next_gw_free_hit.png: the best £100.0m Free Hit squad for next gameweek (fpl_model/optimizer/free_hit.py).
+
+    *pts* is the next-gameweek points table of the predicted-points chart (Player, Pos, Team, Price, Points,
+    Opponent). The starters sit in one band per position, forwards at the top and the keeper at the bottom, the bench
+    in a grey strip below in substitution order (keeper first). Points cells use that chart's colour scale (its
+    players' range) and show single-game points, the captain's included.
+    """
+    from fpl_model.optimizer.free_hit import formation, solve_free_hit
+    from fpl_model.optimizer.squad_rules import BUDGET
+
+    squad = solve_free_hit(pts[["Player", "Pos", "Team", "Price", "Points"]])
+    squad = squad.merge(pts[["Player", "Team", "Opponent"]], on=["Player", "Team"], how="left", validate="one_to_one")
+    lo, hi = pts["Points"].min(), pts["Points"].max()
+    starters = squad[squad["Role"] != "bench"]
+    bench = squad[squad["Role"] == "bench"].sort_values("Bench_Order")
+    xi_points = starters["Score"].sum()
+
+    label_w, card_w, band_h = 1.45, 2.1, 1.2
+    width = label_w + 5 * card_w
+    top, bench_gap = 1.0, 0.25
+    bench_top = top + 4 * band_h + bench_gap
+    foot_top = bench_top + band_h + 0.2
+    height = foot_top + 0.55
+    fig, ax = plt.subplots(figsize=(width, height))
+    fig.subplots_adjust(left=0, right=1, top=1, bottom=0)
+
+    def card(x, y, row, shaded):
+        """One player: bold name, grey opponent, points cell; y is the top of the band."""
+        captain = row.Role == "captain"
+        ax.text(x, y + 0.28, row.Player + ("  (C)" if captain else ""), ha="center", va="center",
+                fontsize=_FONTSIZE_CELL, fontweight="bold", color="black")
+        ax.text(x, y + 0.52, row.Opponent, ha="center", va="center", fontsize=_FONTSIZE_FOOTNOTE + 1, color=_C_SUBTITLE)
+        value = row.Points   # the captain's single-game points too (user request)
+        cw, ch, cy = 1.05, 0.34, y + 0.70
+        if shaded:
+            rgba = _CMAP(float(_norm(pd.Series([row.Points]), (lo, hi)).iloc[0]))
+            luma = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
+            ax.add_patch(Rectangle((x - cw / 2, cy), cw, ch, facecolor=rgba, edgecolor="white", lw=0.5))
+            colour = "white" if luma < 0.5 else "black"
+        else:
+            ax.add_patch(Rectangle((x - cw / 2, cy), cw, ch, facecolor="white", edgecolor=_C_RULE, lw=0.8))
+            colour = _C_SUBTITLE
+        ax.text(x, cy + ch / 2, f"{value:.2f}", ha="center", va="center", fontsize=_FONTSIZE_CELL,
+                fontweight="bold" if captain else "normal", color=colour)
+
+    def band(y, label, rows, fill, shaded):
+        ax.add_patch(Rectangle((0, y), width, band_h, facecolor=fill, edgecolor="none"))
+        ax.text(0.15, y + band_h / 2, label, ha="left", va="center", fontsize=_FONTSIZE_METAHDR,
+                fontweight="bold", color=_C_MUTED)
+        k = len(rows)
+        for i, row in enumerate(rows.itertuples()):
+            card(label_w + (width - label_w) * (i + 0.5) / k, y + 0.05, row, shaded)
+
+    for b, (p, label) in enumerate(_POS_BANDS):
+        rows = starters[starters["Pos"] == p].sort_values("Points", ascending=False)
+        band(top + b * band_h, label, rows, "#F7F7F7" if b % 2 == 0 else "white", shaded=True)
+    ax.plot([0, width], [bench_top - 0.06, bench_top - 0.06], color=_C_RULE, lw=1.0)
+    band(bench_top, "BENCH", bench, "#EFEFEF", shaded=False)
+
+    ax.text(0, 0.30, f"GW{round_num} Optimal Free Hit", ha="left", va="center", fontsize=_FONTSIZE_TITLE,
+            fontweight="bold", color="black")
+    ax.text(0, 0.62, f"The £{BUDGET:.1f}m squad with the most predicted points next gameweek. "
+                     f"Starting XI {xi_points:.1f} pts with the captain doubled; formation {formation(squad)}.",
+            ha="left", va="center", fontsize=_FONTSIZE_SUBTITLE, color=_C_SUBTITLE)
+    ax.plot([0, width], [0.85, 0.85], color=_C_RULE, lw=1.0)
+    ax.text(0, foot_top, f"Squad £{squad['Price'].sum():.1f}m of £{BUDGET:.1f}m, at most three players per club. "
+                         "Bench in substitution order, keeper first, counted at the transfer optimizer's bench "
+                         "weights.\nPoints are this model's predictions for the gameweek.",
+            ha="left", va="top", fontsize=_FONTSIZE_FOOTNOTE, color=_C_MUTED, linespacing=1.3)
+
+    ax.set_xlim(0, width)
+    ax.set_ylim(height, 0)
+    ax.set_axis_off()
+    path = _OUT_DIR / "next_gameweek" / "next_gw_free_hit.png"
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+    print(f"  Saved {path.relative_to(_OUT_DIR.parent).as_posix()}  (15 players, {formation(squad)}, "
+          f"XI {xi_points:.2f} pts, £{squad['Price'].sum():.1f}m)")
+
+
 def next_gameweek_charts() -> None:
-    """Top-30 leaderboards for the NEXT gameweek only (not the multi-week total).
+    """Leaderboards for the NEXT gameweek only (not the multi-week total): top 30, or top 10 per position for points.
 
     Three heatmap leaderboards, each with player, opponent and fixture venue,
     but without a legend or a "-- Top N" suffix in the title:
 
       next_gw_goal_involvement.png -- Goals / Assists / G+A
       next_gw_defcon.png           -- Defcon probability only, as a whole %
-      next_gw_predicted_points.png -- next-gameweek predicted points only
+      next_gw_predicted_points.png -- next-gameweek predicted points, top 10 per position in four panels
 
     Goals / assists / G+A / defcon are read off simulation_features.csv, the
     same per-player, per-gameweek table the bonus simulation and the points
@@ -664,23 +801,8 @@ def next_gameweek_charts() -> None:
     round_num = int(sim["Round"].mode().iloc[0])
     all_next_gw = all_sim[all_sim["GW"] == next_gw].copy()
 
-    # Display opponent teams with the same FPL short codes used elsewhere.
     pc = pd.read_csv(_PLAYERS_CURRENT, encoding="utf-8-sig")
     team_short = dict(zip(pc["Team"], pc["Team_Short"]))
-    all_next_gw["Opponent"] = all_next_gw["Opponent"].map(team_short).fillna(
-        all_next_gw["Opponent"]
-    )
-
-    venue_code = all_next_gw["Venue"].map({"Home": "H", "Away": "A"})
-    invalid_venue = all_next_gw["Opponent"].notna() & venue_code.isna()
-    if invalid_venue.any():
-        values = sorted(all_next_gw.loc[invalid_venue, "Venue"].astype(str).unique())
-        raise ValueError(f"Unknown fixture venue value(s): {values}")
-    all_next_gw["Opponent"] = np.where(
-        all_next_gw["Opponent"].notna(),
-        all_next_gw["Opponent"].astype(str) + " (" + venue_code.fillna("") + ")",
-        "—",
-    )
 
     # Expected penalty goals for the same gameweek, keyed on the full player
     # name (both files carry it alongside Web_Name).
@@ -725,35 +847,19 @@ def next_gameweek_charts() -> None:
         precision=2, pct_cols=("Defcon",), show_legend=False,
     )
 
-    # 3. Predicted points -- next gameweek column only.
-    pts = pd.read_csv(_PREDICTED_PTS, encoding="utf-8-sig")
-    pts = pts[pts["Pos"].isin(["G", "D", "M", "F"])].copy()
-    active = _active_players()
-    pts = pts[pts[["Player", "Team"]].apply(tuple, axis=1).isin(active)].copy()
-    fixture_context = all_next_gw[["Web_Name", "Team", "Opponent"]].copy()
-    fixture_context["Team"] = fixture_context["Team"].map(team_short).fillna(
-        fixture_context["Team"]
-    )
-    fixture_context = fixture_context.rename(columns={"Web_Name": "Player"})
-    pts = pts.merge(fixture_context, on=["Player", "Team"], how="left",
-                    validate="many_to_one")
-    pts["Opponent"] = pts["Opponent"].fillna("—")
-    pcols = list(pts.columns)
-    price_idx = pcols.index("Price")
-    total_idx = pcols.index("Total")
-    gw_cols = sorted((c for c in pcols[price_idx + 1 : total_idx]
-                      if str(c).isdigit()), key=int)
-    if not gw_cols:
+    # 3. Predicted points -- next gameweek column only, top 10 per position.
+    pts, _ = _next_gw_points(team_short, all_next_gw)
+    if pts is None:
         print("  [SKIP] next_gw_predicted_points -- no gameweek column found")
     else:
-        # The first gameweek column is the next round (matches round_num).
-        pts = pts.rename(columns={gw_cols[0]: "Points"})
         _render_heatmap(
             pts, sort_col="Points", display_cols=["Points"],
             meta_cols=["Player", "Opponent"], title=f"GW{round_num} Predicted Points",
             subtitle="", filename="next_gameweek/next_gw_predicted_points.png",
-            precision=2, show_legend=False,
+            precision=2, show_legend=False, top_n=10, group_col="Pos",
+            groups={"G": "Goalkeepers", "D": "Defenders", "M": "Midfielders", "F": "Forwards"},
         )
+        free_hit_chart(pts, round_num)
     # Predicted scores moved to part 1: fpl_model/team_ratings/predicted_scores.py (2026-11-04).
 
 
