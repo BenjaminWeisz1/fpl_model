@@ -97,7 +97,7 @@ python run_site_export.py     # part 3: export the website data and serve it at 
 (which needs the local server) to `data/site_public/`; that folder is deployed to Netlify as the public site,
 <https://benjamins-fpl-model.netlify.app/>. `python run_site.py` reopens the local site without re-exporting.
 
-The exploratory charts (set pieces, keeper shot-stopping, finishing) are not part of the weekly run; draw them on
+The exploratory charts (set pieces, keeper shot-stopping, finishing, home/away bias of teams and leading attackers) are not part of the weekly run; draw them on
 demand with `python run_eda.py` after part 2.
 
 Any single stage runs on its own as a module, e.g. `python -m fpl_model.player_ratings.build_player_ratings`. Settings
@@ -120,7 +120,7 @@ fpl_model/                 the package: every pipeline stage, as python -m fpl_m
   optimizer/               transfer optimizer around a vendored open-fpl-solver
   site_export/             JSON export for the website
   solio/                   weekly Solio benchmark import (compared against, never a target)
-  eda/                     exploratory charts run on demand by run_eda.py (set pieces, keeper shot-stopping, finishing), feeding no model
+  eda/                     exploratory charts run on demand by run_eda.py (set pieces, keeper shot-stopping, finishing, home/away bias), feeding no model
   config.py, paths.py      settings and data folders, each declared once
 research/                  experiments behind every model decision (never imported by the package)
 tools/                     regression check and applied one-off data migrations

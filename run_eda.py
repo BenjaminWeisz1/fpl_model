@@ -7,6 +7,8 @@ finishing seasons, set-piece events and on-pitch minutes), then draws:
     images/set_pieces/     set-piece xA/90 top 30; teams by set-piece xG conceded
     images/goalkeepers/    starting keepers' shot-stopping
     images/finishing/      finishing top 30, midfielders, forwards
+    images/home_away/      teams' home v away npxG this season: share, attack, defence; raw and fixture-adjusted;
+                           top 30 midfielders' and top 20 forwards' npxGI/90 home v away since 2025/26
 
 None of it feeds a model. The charts pick players with minutes.csv and
 predicted_points.csv, so run it after part 2 for an up-to-date selection, and
@@ -41,6 +43,16 @@ STAGES = [
     {
         "label": "Finishing charts",
         "script": SCRIPTS / "eda" / "player_finishing.py",
+        "summary_files": [],
+    },
+    {
+        "label": "Home/away npxG charts (share, attack, defence)",
+        "script": SCRIPTS / "eda" / "home_away_bias.py",
+        "summary_files": [],
+    },
+    {
+        "label": "Player home/away npxGI charts (midfielders, forwards)",
+        "script": SCRIPTS / "eda" / "player_home_away.py",
         "summary_files": [],
     },
 ]
