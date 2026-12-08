@@ -26,6 +26,10 @@ from fpl_model.team_ratings.update_team_ratings import home_advantage  # noqa: E
 
 FPL_API = "https://fantasy.premierleague.com/api"
 
+# Full names for the chart; the data files use fbref's short forms.
+TEAM_DISPLAY = {"Manchester Utd": "Manchester United", "Newcastle Utd": "Newcastle United",
+                "Nott'ham Forest": "Nottingham Forest"}
+
 
 def fetch(path):
     r = requests.get(f"{FPL_API}/{path}", timeout=30)
@@ -84,12 +88,12 @@ def predicted_scores(round_num):
 def main():
     import seaborn as sns
 
-    from fpl_model.export_weekly_heatmaps import _STYLE, _TEAM_DISPLAY, _render_scores
+    from fpl_model.export_weekly_heatmaps import _STYLE, _render_scores
     bootstrap = fetch("bootstrap-static/")
     round_num = next_gameweek(bootstrap)
     fx = sort_by_kickoff(predicted_scores(round_num), kickoff_times(bootstrap, round_num))
     for side in ("Home", "Away"):
-        fx[side] = fx[side].replace(_TEAM_DISPLAY)
+        fx[side] = fx[side].replace(TEAM_DISPLAY)
     sns.set_style(_STYLE)
     _render_scores(fx, title=f"GW{round_num} Predicted Scores", filename="next_gameweek/next_gw_predicted_scores.png")
     for r in fx.itertuples():
