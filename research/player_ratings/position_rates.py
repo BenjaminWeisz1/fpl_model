@@ -1,5 +1,5 @@
 """
-Position rates from per-match slots, season by season (CHANGELOG §246; experiment, default off).
+Position rates from per-match slots, season by season: research only (CHANGELOG §246, not recommended).
 
 The starting ratings of youth, second-season, missed-season and arriving players carry a position part: the npxG/90
 and xAG/90 of their listed position(s), from `position_combinations.csv` (hand-made from fbref 2017-2024 averages,
@@ -17,8 +17,11 @@ multi-position players split equally). This module computes the same table from 
     FW / CB factors. npxG has no break (all rows in the window);
   * a slot with fewer than MIN_STARTS starts in the window (per target) keeps the file's value; keepers keep the file.
 
-Switch GOAL_MODEL_POSITION_RATES = file (default, the file) | slots (all earlier seasons) | slots3 (last 3 seasons).
-Combined positions keep the §77 rule (each listed position counts twice the next) on top of these single-slot rates.
+The §246 test replaced the file's rates with these in the loop and lost; production never reads this module. It was
+moved out of fpl_model/ with the loop's GOAL_MODEL_POSITION_RATES switch, so regenerating the §246 arms' logs needs
+commit 50f87f4. validate_position_forms.py and validate_position_rates.py still use the tables.
+
+    python -m research.player_ratings.position_rates [all|3]    # print the tables by season
 """
 from functools import cache, lru_cache
 
@@ -28,8 +31,6 @@ import pandas as pd
 from fpl_model import config, paths
 
 DATA = paths.CURRENT
-MODE = config.get("GOAL_MODEL_POSITION_RATES")
-WINDOW = {"file": None, "slots": "all", "slots3": "3"}[MODE]
 MIN_STARTS = 300            # pre-registered in data/validation/position_rates_20261114/phase2/protocol.json
 OPTA_FROM = 2022            # first season with Sofascore expected assists (= Opta xA) for PL starts
 FPL_ERA = 2025
@@ -55,8 +56,8 @@ def starts_frame():
     s = s[s["Is_Starter"].astype(str).str.lower().eq("true")].copy()
     s["Slot"] = s["Position_Resolved"].map(SLOT_CANON)
     s = s[s["Slot"].notna()].copy()
-    # §136 red-card player factors, as build_player_ratings.py (GOAL_MODEL_RED_CARD_FILE)
-    rc_file = config.get("GOAL_MODEL_RED_CARD_FILE") or paths.current_file("red_card_player_factors.csv", root=DATA)
+    # §136 red-card player factors, as build_player_ratings.py applies them
+    rc_file = paths.current_file("red_card_player_factors.csv", root=DATA)
     fx = np.ones(len(s))
     fn = np.ones(len(s))
     if rc_file.exists():
@@ -81,8 +82,8 @@ def starts_frame():
     # here the same factors go on FPL-era rows and on the Sofascore Opta rows.
     cal = config.get("GOAL_MODEL_XAG_CALIBRATION")
     if cal != "off":
-        from fpl_model.player_ratings.xag_source_scale import assist_factors
-        opta = assist_factors(DATA, "opta")
+        from fpl_model.player_ratings.xag_source_scale import compute_assist_factors
+        opta = compute_assist_factors(DATA, "opta")
         keep = ["FW", "CB"] if cal == "fw_cb" else None
         fac = s["Slot"].map(opta).fillna(opta["overall"])
         if keep is not None:
@@ -91,7 +92,7 @@ def starts_frame():
         s["xAG"] = np.where(fpl, s["xAG"].to_numpy() * fac, s["xAG"].to_numpy())
         xa = xa * fac
         if cal == "both":
-            fb = assist_factors(DATA, "fbref")
+            fb = compute_assist_factors(DATA, "fbref")
             s["xAG"] = np.where(fpl, s["xAG"], s["xAG"] * s["Slot"].map(fb).fillna(fb["overall"]).to_numpy())
     s["xA_opta"] = np.where(fpl, s["xAG"].to_numpy(), xa)
     return s[["Season", "Team", "Opponent", "Venue", "Player", "Slot", "Minutes", "npxG", "xAG", "xA_opta",
@@ -142,35 +143,12 @@ def _slot_rates(season, window):
     return out
 
 
-def slot_rates(season, window=None):
+def slot_rates(season, window):
     """position_combinations.csv's single-position table for `season` (Pos index, NPG/90, Assists/90 and diagnostics).
-    window None uses the switch; "file" mode returns the file."""
-    window = WINDOW if window is None else window
-    if window is None:
+    window "file" returns the file; "all" or "3" the slot rates."""
+    if window == "file":
         return file_rates()
     return _slot_rates(int(season), window).copy()
-
-
-def combined_rate(pos, season, window=None):
-    """The §77 rule on top of the season's single-slot rates: {'NPG/90', 'Assists/90'} for a listing like 'W,AM'."""
-    single = slot_rates(season, window)
-    parts = [p.strip() for p in str(pos).split(",")]
-    w = [2.0 ** (len(parts) - 1 - i) for i in range(len(parts))]
-    return {c: float(np.average(single.loc[parts, c], weights=w)) for c in ["NPG/90", "Assists/90"]}
-
-
-def apply_season_rates(df, window=None):
-    """Replace a merged frame's NPG/90 and Assists/90 by the season's rates for its Pos (rows with Pos and Season).
-    No-op in file mode. Used by build_player_ratings.py after every positions_df merge."""
-    window = WINDOW if window is None else window
-    if window is None or not len(df):
-        return df
-    df = df.copy()
-    ok = [isinstance(p, str) and s == s for p, s in zip(df["Pos"], df["Season"])]
-    vals = [combined_rate(p, int(s), window) if k else None for p, s, k in zip(df["Pos"], df["Season"], ok)]
-    df["NPG/90"] = [v["NPG/90"] if v else x for v, x in zip(vals, df["NPG/90"])]
-    df["Assists/90"] = [v["Assists/90"] if v else x for v, x in zip(vals, df["Assists/90"])]
-    return df
 
 
 if __name__ == "__main__":

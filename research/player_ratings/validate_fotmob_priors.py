@@ -16,7 +16,7 @@ import pandas as pd
 from fpl_model import paths
 from fpl_model.player_ratings import fotmob_priors as fp  # noqa: E402
 from fpl_model.player_ratings import new_player_priors as npp  # noqa: E402
-from fpl_model.player_ratings.build_new_player_priors import era_scales  # noqa: E402
+from fpl_model.player_ratings.build_new_player_priors import compute_era_scales  # noqa: E402
 from research.player_ratings.validate_new_player_priors import boot_change, calib  # noqa: E402
 
 LOG = npp.ROOT / "data" / "validation" / "prior_k_20261029" / "log_k16.csv"
@@ -29,11 +29,11 @@ ADOPTED_103 = {"championship", "ligue1"}
 def dataset():
     arr, slots = npp.build_dataset(LOG)
     keep = (arr["New"] & (arr["all_npxG_N"] > 0)).to_numpy()
-    arr, slots = npp.subset(arr, slots, keep)
+    arr, slots = npp.select_rows(arr, slots, keep)
     assert arr["inc_npxG"].notna().all() and arr["inc_xAG"].notna().all()
     fm = fp.load_fotmob()
     farr, fslots = fp.attach_fotmob(arr, slots, fm)
-    scales = era_scales(sorted(arr["Season"].unique()))
+    scales = compute_era_scales(sorted(arr["Season"].unique()))
     s_xag = farr["Season"].map(lambda S: scales[S]["xAG"]).to_numpy()
     farr["inc_xAG"] = np.where(farr["Group"].isin(ADOPTED_103), farr["inc_xAG"] * s_xag, farr["inc_xAG"])
     return farr, fslots, slots, s_xag, fm
@@ -60,9 +60,9 @@ def oot(arr, slots, fitter, s_xag):
     preds = {t: np.full(len(arr), np.nan) for t in npp.TARGETS}
     fits = {}
     for S in TEST_SEASONS:
-        tr, trs = npp.subset(arr, slots, (arr["Season"] < S).to_numpy())
+        tr, trs = npp.select_rows(arr, slots, (arr["Season"] < S).to_numpy())
         te_mask = (arr["Season"] == S).to_numpy()
-        te, tes = npp.subset(arr, slots, te_mask)
+        te, tes = npp.select_rows(arr, slots, te_mask)
         for t in npp.TARGETS:
             mdl = fitter(tr, trs, t)
             p = mdl.predict(te, tes)

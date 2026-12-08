@@ -33,7 +33,7 @@ import numpy as np
 import pandas as pd
 
 from fpl_model import paths
-from fpl_model.player_ratings import position_rates as pr  # noqa: E402
+from research.player_ratings import position_rates as pr  # noqa: E402
 from research.player_ratings import (
     validate_arrival_position as vap,  # noqa: E402  (load, step_weights, PAIRS, SLOT_CANON)
 )

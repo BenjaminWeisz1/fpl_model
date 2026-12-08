@@ -14,8 +14,8 @@ from fpl_model.player_ratings import new_player_priors as npp  # noqa: E402
 from fpl_model.player_ratings.build_new_player_priors import (  # noqa: E402
     PARAMS,
     PARAMS_FOTMOB,
-    era_scales,
-    name_match_ids,
+    compute_era_scales,
+    match_ids_by_name,
 )
 from research.player_ratings.validate_new_player_priors import boot_change, calib  # noqa: E402
 
@@ -35,17 +35,17 @@ def main():
     log = pd.read_csv(LOG, encoding="utf-8-sig", low_memory=False)
     arr = npp.attach_outcomes(arr, pms, log)
     uplayers, _ = npp.load_understat()
-    ids = npp.understat_ids()
-    arr, slots = npp.attach_priors(arr, uplayers, {**ids, **name_match_ids(arr, uplayers, ids)})
+    ids = npp.load_understat_ids()
+    arr, slots = npp.attach_priors(arr, uplayers, {**ids, **match_ids_by_name(arr, uplayers, ids)})
     arr["Age"] = 0.0
-    arr = npp.incumbent_from_log(arr, log)
+    arr = npp.attach_incumbent_priors(arr, log)
     keep = (arr["New"] & (arr["all_npxG_N"] > 0) & arr["inc_npxG"].notna()).to_numpy()
-    arr, slots = npp.subset(arr, slots, keep)
+    arr, slots = npp.select_rows(arr, slots, keep)
     p103 = json.loads(PARAMS.read_text(encoding="utf-8"))
     pf = json.loads(PARAMS_FOTMOB.read_text(encoding="utf-8"))
     farr, fslots = fp.attach_fotmob(arr, slots, fp.load_fotmob())
     use_f = ((farr["Path"] == "fotmob") & (farr["League"] == "Championship")).to_numpy()
-    scales = era_scales(sorted(arr["Season"].unique()))
+    scales = compute_era_scales(sorted(arr["Season"].unique()))
     res = {"arrivals": int(len(arr)), "by_league": arr["League"].value_counts().to_dict(),
            "fotmob_path": int(use_f.sum()), "understat_path": int((arr["Path"] == "understat").sum())}
     cand = {}

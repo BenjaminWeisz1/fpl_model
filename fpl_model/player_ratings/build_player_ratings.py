@@ -1,27 +1,18 @@
-"""
-Computes NPG/90 and Assists/90 for every player in players_current.csv,
-running the full rating pipeline fresh from the start of player_match_stats.csv
-(the consolidated, already-harmonized merge of fbref 2017-2024 and FPL-API
-2025/26+ data) rather than resuming from an uncertain player_ratings.csv
-checkpoint.
+"""Goal and assist ratings (NPG/90, Assists/90) for every current player.
 
-This is a faithful reconstruction of the original pipeline from the plan
-document, with one deliberate change: the old player_conversion_rates.csv
-Goal_Conversion_Rate step is REPLACED by a shrinkage-corrected NPG/npxG
-ratio computed directly from career history:
-    conversion = (career_NPG + 30) / (career_npxG + 30)
-    NPG/90 = npxG_rating * conversion
+Replays every player-match in player_match_stats.csv from 2017, starting each player from a rating built from
+transfers.csv and new_player_priors.csv, and writes data/current/state/player_goal_assist_ratings.csv. Part-1 stage,
+after the team ratings, new-player priors and red-card player factors. The rating learns npxG and xAG; NPG/90 is the
+npxG rating times the player's shrunk career finishing, (career NPG + 30) / (career npxG + 30).
 
-The stage runs in five steps, each a function: load_inputs() reads the data files, prepare_player_stats() builds the
-match rows the loop learns from, build_initial_ratings() the starting ratings from transfers.csv,
-smooth_ratings() the smoothing loop, and final_ratings_frame() the output table, which main() writes.
-Importing the module reads no file. Settings come from fpl_model.config (the GOAL_MODEL_* variables).
+Five steps, one function each: load_inputs, prepare_player_stats, build_initial_ratings, smooth_ratings and
+build_output_table. Importing the module reads no file; settings are the GOAL_MODEL_* entries in fpl_model/config.py.
+With GOAL_MODEL_PREMATCH_LOG set, nothing is written to production.
 
     python -m fpl_model.player_ratings.build_player_ratings
 """
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import NamedTuple
@@ -32,170 +23,99 @@ import pandas as pd
 from fpl_model import config, paths
 from fpl_model.league_rates import current_season
 from fpl_model.match_order import chrono_order
-from fpl_model.player_ratings import position_rates as _pos_rates
-from fpl_model.team_ratings.update_team_ratings import home_advantage
+from fpl_model.player_ratings.xag_source_scale import CANON
+from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE
 
 _DATA = paths.CURRENT
 
-# ---- constants (from the original pipeline) ----
-minutes_constant = 500
-league_coefficient_multiplier = 0.7
-youth_coefficient = 0.75
-weight_team = 0.15
-AVG_CONCEDED = 1.32023
-SHRINKAGE_PRIOR = 30  # the new conversion-rate correction's pseudo-count
+# Starting-rating constants. All four were set by hand and tuned by trial when the model was built; none has been
+# fitted. A fitted youth multiplier was tested in place of YOUTH_COEFFICIENT and lost out of time (§113).
+POSITION_PRIOR_MINUTES = 500
+LEAGUE_COEFFICIENT_MULTIPLIER = 0.7   # discount on output from a league other than the Premier League
+YOUTH_COEFFICIENT = 0.75              # share of the position prior a youth player starts at
+TEAM_FACTOR_EXPONENT = 0.15           # applied to the new team's attack rating / AVG_NPG_CONCEDED
+# Reference level of goals per team-match, which ratings and the frozen new-player prior fits are scaled to.
+# Not derived: the league mean is now about 0.4% lower (1.3154), but changing it would move
+# every rating and invalidate the frozen fits (§181).
+AVG_NPG_CONCEDED = 1.32023
+SHRINKAGE_PRIOR = 30                  # pseudo-goals added to career NPG and npxG in the finishing ratio
 
-# ---- settings (fpl_model/config.py) ----
-ALPHA = config.get("GOAL_MODEL_ALPHA")  # learning-rate floor; env for experiments (§196)
-# npxG has its own floor since §233 (0.035; GOAL_MODEL_ALPHA_NPG=0.025 reverts). Without GOAL_MODEL_ALPHA_NPG, an
-# experiment that sets GOAL_MODEL_ALPHA moves both floors, as it did before §233.
-ALPHA_NPG = config.get("GOAL_MODEL_ALPHA_NPG")
-# Centre-backs' npxG floor since §235 (0.018, user decision; GOAL_MODEL_ALPHA_NPG_CB=0.035 reverts). A centre-back row
-# = the match's Position_Resolved is CB; a row without a position takes the player's previous match group, else his
-# transfers.csv group (first listed position), as validate_kalman_smoothing.load(). When an experiment sets
-# GOAL_MODEL_ALPHA or GOAL_MODEL_ALPHA_NPG without this, centre-backs follow ALPHA_NPG (pre-§235 behaviour).
-ALPHA_NPG_CB = config.get("GOAL_MODEL_ALPHA_NPG_CB")
-RETURN_H = config.get("GOAL_MODEL_RETURN_H")  # second-season blend discount (§114)
-PRIOR_K = config.get("GOAL_MODEL_PRIOR_K")  # matches the starting rating counts as (§112; 5 = pre-§112)
-# Players whose rating starts from a `youth` row (§126); defaults to PRIOR_K (no separate weight).
+# Settings, declared with their defaults and evidence in fpl_model/config.py.
+ALPHA = config.get("GOAL_MODEL_ALPHA")                # learning-rate floor: the lowest weight the most recent match can be given
+ALPHA_NPG = config.get("GOAL_MODEL_ALPHA_NPG")        # the same for npxG
+ALPHA_NPG_CB = config.get("GOAL_MODEL_ALPHA_NPG_CB")  # the same for centre-backs' npxG
+RETURN_H = config.get("GOAL_MODEL_RETURN_H")          # minutes of old rating discounted per season away
+PRIOR_K = config.get("GOAL_MODEL_PRIOR_K")            # matches of evidence the starting rating counts as
 PRIOR_K_YOUTH = config.get("GOAL_MODEL_PRIOR_K_YOUTH")
-# Dampening exponent on the opponent factor, per target (§123, adopted 0.7 / 0.8); 1 = the plain multiplier.
-OPP_BETA_NPG = config.get("GOAL_MODEL_OPP_BETA_NPG")
+OPP_BETA_NPG = config.get("GOAL_MODEL_OPP_BETA_NPG")  # exponent dampening the opponent factor
 OPP_BETA_AST = config.get("GOAL_MODEL_OPP_BETA_AST")
-# §243-§244: expected assists calibrated to conventional assists by match slot. Adopted by user decision 2026-11-13:
-# default fw_cb; GOAL_MODEL_XAG_CALIBRATION=off reverts. Season-end check frozen in
-# data/validation/xag_calibration_seasonend_2027/protocol.json.
-#   fw_cb: FPL-era (Opta) xA x assists/Opta xA for forwards and centre-backs only (factors from 2022-2024)
-#   all:   the same for every slot (not recommended, §243)
-#   both:  every row, fbref xAG x assists/fbref xAG (2017-2024) and Opta xA x assists/Opta xA (2022-2024) (not recommended)
 XAG_CALIBRATION = config.get("GOAL_MODEL_XAG_CALIBRATION")
-
-# ---- pre-match rating log (CHANGELOG §72, §74) ----
-# When set to a path, every rated row's goal/assist rating *before* that match's
-# update is written there with its one-step-ahead prediction and actual, and the
-# would-be ratings go to <path>.ratings.csv instead of player_goal_assist_ratings.csv.
-# Unset (production) leaves the output unchanged.
 PREMATCH_LOG = config.get("GOAL_MODEL_PREMATCH_LOG")
+# Entrant position update: a new player's starting rating comes from his listed position in transfers.csv. During his
+# first two seasons his rating is pulled towards the rates of the slots he actually plays, less as his own matches
+# outweigh the starting rating. The formula is where it is applied, in smooth_ratings.
+POS_UPDATE = config.get("GOAL_MODEL_POS_UPDATE")      # whether the entrant position update is on or off
+POS_UPDATE_C = (config.get("GOAL_MODEL_POS_UPDATE_C_NPG"), config.get("GOAL_MODEL_POS_UPDATE_C_AST"))  # its strength
+POS_UPDATE_KPOS = 1.0                 # weight of the listed position, in 90-minute matches; chosen from 1-32 (§247)
+# Match slot -> the position whose rate the position update uses; keepers and unknown slots give no evidence.
+_POSITION_UPDATE_SLOTS = {k: v for k, v in CANON.items() if v != "GK"}
 
-# ---- role factor (position plan step 3, CHANGELOG §172) ----
-# Experiment only: unset = no effect. Rating stays on the scale of the player's first logged line;
-# the loop divides by (line rate / first-line rate)^k for the line played, and the log also records
-# the honest prediction from role percentages. Refuses to run without PREMATCH_LOG, so never production.
-_ROLE_K_ENV = ["GOAL_MODEL_ROLE_K_NPG_UP", "GOAL_MODEL_ROLE_K_NPG_DOWN",
-               "GOAL_MODEL_ROLE_K_AST_UP", "GOAL_MODEL_ROLE_K_AST_DOWN"]
-ROLE_K_ON = any(config.is_set(v) for v in _ROLE_K_ENV)
-
-# ---- same-player move factors (user's form of the position plan, CHANGELOG §173) ----
-# Experiment only: unset = no effect. One-off rating multiply when a move is detected, divided out on
-# moving back. Refuses to run without PREMATCH_LOG, so never production.
-MOVE_TABLE_FILE = config.get("GOAL_MODEL_MOVE_TABLE")
-
-# ---- position update for entrants (CHANGELOG §247, §249; adopted for npxG and xAG by user decision 2026-11-14) ----
-# An entrant's starting rating holds his listed position's rate p_listed (§77 rule). While he is an entrant (his
-# segment's first two seasons: youth, second season, missed season and arrival rows), that part of the start moves
-# towards the rate of the slots he has actually played: before each match the rating carries c x s x (p - p_listed),
-# s = the share of the start still in the rating, p = (Kpos x p_listed + sum of minutes/90 x slot rate over his earlier
-# matches in the segment) / (Kpos + sum of minutes/90). Every appearance counts (form F0). Rates are
-# position_combinations.csv's. GOAL_MODEL_POS_UPDATE=0 reverts.
-POS_UPDATE = config.get("GOAL_MODEL_POS_UPDATE")
-POS_UPDATE_C = (config.get("GOAL_MODEL_POS_UPDATE_C_NPG"), config.get("GOAL_MODEL_POS_UPDATE_C_AST"))
-POS_UPDATE_KPOS = 1.0
-_PU_SLOT = {"CB": "CB", "LB": "FB", "RB": "FB", "WB": "WB", "DM": "DM", "CM": "CM", "AM": "AM",
-            "LM": "WM", "RM": "WM", "LW": "W", "RW": "W", "FW": "FW"}   # GK and unknown slots give no evidence
-
-# Substitute appearances are learned on a starter-equivalent scale (CHANGELOG §100, §101): their
-# per-90 prediction carries the frozen uplift for their minutes band. Start flag: Understat Is_Starter.
+# A substitute's per-90 output differs from a starter's, so his prediction carries a fitted uplift for his minutes
+# band and the rating stays on the starter scale. Frozen fits (§100, §101).
 SUB_UPLIFT = {"npxG": [(15, 1.663), (30, 1.277), (45, 1.170), (999, 0.868)],
               "xAG": [(15, 1.685), (30, 1.276), (45, 1.113), (999, 1.045)]}
 
-# Position group of a match for the centre-back npxG floor (§235); groups as validate_kalman_smoothing.POS_GROUP.
+# Position groups for the centre-back floor (§235).
 _MATCH_GROUP = {"CB": "CB", "LB": "FB", "RB": "FB", "WB": "FB", "DM": "CM", "CM": "CM",
                 "AM": "AW", "LM": "AW", "RM": "AW", "LW": "AW", "RW": "AW", "FW": "FW"}
-_TRANSFER_GROUP = {"CB": "CB", "FB": "FB", "WB": "FB", "DM": "CM", "CM": "CM", "AM": "AW", "W": "AW", "WM": "AW",
+_LISTED_POSITION_GROUP = {"CB": "CB", "FB": "FB", "WB": "FB", "DM": "CM", "CM": "CM", "AM": "AW", "W": "AW", "WM": "AW",
                    "FW": "FW"}
 
 _RATING_COLS = ['Player', 'Season', 'Initial_NPG_Rating', 'Initial_Assist_Rating', 'Team_Attack_Rating']
 
 
-# ---------------------------------------------------------------------------------------------------------------------
-# Research hooks (never production: both refuse to run without the pre-match log)
-# ---------------------------------------------------------------------------------------------------------------------
-class RoleFactor(NamedTuple):
-    k_npg_up: float
-    k_npg_down: float
-    k_ast_up: float
-    k_ast_down: float
-    rate_npg: np.ndarray
-    rate_ast: np.ndarray
-    table: dict
+def position_prior(pos, position_rates):
+    """Return the NPG/90 and Assists/90 prior for the set of positions that a new player to the league had played in the past
 
+    A multi-position entry such as "W,AM,FW" is the weighted average of its single positions, each counting twice the
+    next (2:1, 4:2:1, ...) (§77).
 
-class MoveTable(NamedTuple):
-    factors: dict
-    keys: dict
+    Args:
+        pos: A single position or a comma-separated list.
+        position_rates: position_combinations.csv indexed by Pos.
 
-
-def load_research_hooks() -> tuple[RoleFactor | None, MoveTable | None]:
-    """The §172 role factor and the §173 move table, when their settings are on."""
-    role = move = None
-    if ROLE_K_ON:
-        if not PREMATCH_LOG:
-            raise SystemExit("GOAL_MODEL_ROLE_K_* needs GOAL_MODEL_PREMATCH_LOG: it must not reach production")
-        from fpl_model.player_ratings.role_shares import LINE_RATES_FILE, role_table
-        rates = json.loads(LINE_RATES_FILE.read_text(encoding="utf-8"))
-        role = RoleFactor(*[config.get(v) or 0.0 for v in _ROLE_K_ENV],
-                          np.array(rates["npxG"]), np.array(rates["xAG"]), role_table())
-    if MOVE_TABLE_FILE:
-        if not PREMATCH_LOG:
-            raise SystemExit("GOAL_MODEL_MOVE_TABLE needs GOAL_MODEL_PREMATCH_LOG: it must not reach production")
-        mt = json.loads(Path(MOVE_TABLE_FILE).read_text(encoding="utf-8"))
-        move = MoveTable(mt["factors"], {tuple(k): v for k, v in mt["triggers"]})
-    return role, move
-
-
-def _role_mult(m1, up, down):
-    return m1 ** (up if m1 > 1 else down)
-
-
-# ---------------------------------------------------------------------------------------------------------------------
-# Position priors (CHANGELOG §77)
-# ---------------------------------------------------------------------------------------------------------------------
-# position_combinations.csv holds the single-position priors only. A multi-position
-# entry ("W,AM,FW") is their weighted average, each listed position counting twice the
-# next: 2:1, 4:2:1, 8:4:2:1. That rule reproduces all 103 combinations the file used to
-# list to within 5e-10, and covers every combination, so none can be missing.
-def position_prior(pos, single):
+    Returns:
+        ({'NPG/90', 'Assists/90'}, []) or, when a listed position is unknown, (None, the unknown positions).
+    """
     parts = [p.strip() for p in str(pos).split(',')]
-    unknown = [p for p in parts if p not in single.index]
+    unknown = [p for p in parts if p not in position_rates.index]
     if unknown:
         return None, unknown
     weights = [2.0 ** (len(parts) - 1 - i) for i in range(len(parts))]
-    return {c: float(np.average(single.loc[parts, c], weights=weights)) for c in ['NPG/90', 'Assists/90']}, []
+    return {c: float(np.average(position_rates.loc[parts, c], weights=weights)) for c in ['NPG/90', 'Assists/90']}, []
 
 
-def build_position_priors(single_df, used):
-    single = single_df.set_index('Pos')
+def build_position_priors(position_rates_df, used):
+    """Return the prior of every single position and every combination transfers.csv uses."""
+    position_rates = position_rates_df.set_index('Pos')
     rows, bad = [], {}
-    for pos in sorted(set(used) | set(single.index)):
-        prior, unknown = position_prior(pos, single)
+    for pos in sorted(set(used) | set(position_rates.index)):
+        prior, unknown = position_prior(pos, position_rates)
         if unknown:
             bad[pos] = unknown
         else:
             rows.append({'Pos': pos, **prior})
     if bad:
-        # A blank prior gives a NaN initial rating that then sticks to the player for good.
+        # Stop here: a blank prior gives a NaN starting rating that then sticks to the player for good.
         raise ValueError(f"transfers.csv uses positions not in position_combinations.csv: {bad}")
     return pd.DataFrame(rows)
 
 
-# ---------------------------------------------------------------------------------------------------------------------
-# Step 1: inputs
-# ---------------------------------------------------------------------------------------------------------------------
 @dataclass
 class Inputs:
     transfers: pd.DataFrame
-    single_positions: pd.DataFrame      # position_combinations.csv: one row per single position
-    positions: pd.DataFrame             # single and every used combination (§77)
+    position_rates: pd.DataFrame        # position_combinations.csv: one row per single position
+    positions: pd.DataFrame             # single positions and every combination transfers.csv uses
     leagues: pd.DataFrame
     matchlogs: pd.DataFrame             # team_ratings_history.csv
     team_ratings_now: pd.DataFrame      # this season's preseason team ratings
@@ -204,42 +124,37 @@ class Inputs:
 
 
 def load_inputs(data: Path = _DATA) -> Inputs:
+    """Read every data file the stage uses, converting transfers.csv's numeric columns to numbers (unreadable cells
+    become NaN)."""
     transfers = pd.read_csv(paths.current_file('transfers.csv', root=data))
     for col in ['Prior_Minutes', 'Seasons_Missed', 'Team_Attack_Rating', 'Min_Old', 'npxG_Old', 'xAG_Old', 'NPG_Old',
                 'Assists_Old']:
         if col in transfers.columns:
             transfers[col] = pd.to_numeric(transfers[col], errors='coerce')
-    single = pd.read_csv(paths.current_file('position_combinations.csv', root=data))
-    if single['Pos'].str.contains(',').any():
+    position_rates = pd.read_csv(paths.current_file('position_combinations.csv', root=data))
+    if position_rates['Pos'].str.contains(',').any():
         raise ValueError("position_combinations.csv must hold single positions only; "
                          "combinations are computed (CHANGELOG §77)")
-    positions = build_position_priors(single, transfers['Pos'].dropna())
-    # §246 experiment: GOAL_MODEL_POSITION_RATES = slots | slots3 replaces the single-position rates, per transfers.csv
-    # row, by PL starts' slot rates in the seasons before the row's season (position_rates.py). Default "file".
-    if _pos_rates.WINDOW is not None:
-        print(f"[§246] position rates from per-match slots, window {_pos_rates.WINDOW} "
-              f"(min {_pos_rates.MIN_STARTS} starts)")
+    positions = build_position_priors(position_rates, transfers['Pos'].dropna())
     return Inputs(
-        transfers=transfers, single_positions=single, positions=positions,
+        transfers=transfers, position_rates=position_rates, positions=positions,
         leagues=pd.read_csv(paths.current_file('league_coefficients.csv', root=data)),
         matchlogs=pd.read_csv(paths.current_file('team_ratings_history.csv', root=data)),
         team_ratings_now=pd.read_csv(paths.current_file(f'team_ratings_preseason_{current_season()}.csv', root=data)),
         players_current=pd.read_csv(paths.current_file('players_current.csv', root=data), encoding='utf-8-sig'),
-        # player_match_stats.csv is already harmonized (fbref 2017-2024 + FPL-API 2025/26+): consistent MatchID
-        # scheme, NPG computed, CBI computed for both sources. No manual schema reconciliation needed.
         player_stats=pd.read_csv(paths.current_file('player_match_stats.csv', root=data), encoding='utf-8-sig', low_memory=False),
     )
 
 
-# ---------------------------------------------------------------------------------------------------------------------
-# Step 2: the match rows the loop learns from
-# ---------------------------------------------------------------------------------------------------------------------
 def prepare_player_stats(playerstats: pd.DataFrame, matchlogs: pd.DataFrame, data: Path = _DATA) -> pd.DataFrame:
-    """Red-card adjustment, start flags and match slots, xAG calibration, the season key, team attack ratings and
-    chronological order."""
-    # ---- red-card adjustment of player npxG / xAG (§136): the team-level factors, per player from his own shots ----
-    # Keyed on the native Season (before the overwrite below). The data files stay unadjusted.
-    red_card_file = config.get("GOAL_MODEL_RED_CARD_FILE") or paths.current_file('red_card_player_factors.csv', root=data)
+    """Return the match rows the loop learns from, in chronological order.
+
+    Adds the red-card adjustment, start flags and match slots, the xAG calibration, the season key and the team's
+    attack rating to player_match_stats.csv's rows.
+    """
+    # Each player's npxG and xAG in a match with a red card become their 11 v 11 equivalent (§136). The factors are
+    # keyed on the native Season, so this runs before Season is rewritten below; the data files stay unadjusted.
+    red_card_file = paths.current_file('red_card_player_factors.csv', root=data)
     if red_card_file.exists():
         rc = pd.read_csv(red_card_file, encoding='utf-8-sig')
         key = ['Season', 'Player', 'Team', 'Opponent', 'Venue']
@@ -249,7 +164,6 @@ def prepare_player_stats(playerstats: pd.DataFrame, matchlogs: pd.DataFrame, dat
         playerstats['xAG'] = playerstats['xAG'] * f['Factor_xAG'].fillna(1.0).to_numpy()
         print(f"[§136] red-card factors applied to {int(f['Factor_npxG'].notna().sum())} player-match rows")
 
-    # ---- start flag (§101) and the match slot, from player_match_positions.csv ----
     starts = pd.read_csv(paths.current_file('player_match_positions.csv', root=data), encoding='utf-8-sig', low_memory=False,
                          usecols=['Season', 'Team', 'Opponent', 'Venue', 'Player', 'Is_Starter', 'Position_Resolved'])
     starts = starts.drop_duplicates(['Season', 'Team', 'Opponent', 'Venue', 'Player'])
@@ -266,26 +180,22 @@ def prepare_player_stats(playerstats: pd.DataFrame, matchlogs: pd.DataFrame, dat
           f"substitute rows {int(is_sub.sum())}")
 
     if XAG_CALIBRATION != "off":
-        playerstats['xAG'] = _calibrated_xag(playerstats, data)
+        playerstats['xAG'] = _calibrate_xag(playerstats, data)
 
     if PREMATCH_LOG:
         playerstats['_LogSeason'] = playerstats['Season']
 
-    # Derive Season: for fbref rows (MatchID 0..N, 380 matches/season starting 2017);
-    # FPL_API rows keep their native Season (2025, 2026, ...). They used to be forced to
-    # 2025, so a new arrival whose transfers.csv row is Season 2026 never found a valid
-    # initial rating and his 2026/27 matches were skipped (CHANGELOG §74, §76; predict.py §9).
+    # fbref rows take their season from MatchID (380 matches a season from 2017); FPL-era rows keep their own. Never
+    # force FPL-era rows to one season: an arrival whose transfers.csv row is a later season would then find no
+    # starting rating and his matches would be skipped (§74, §76).
     playerstats['Season'] = np.where(
         playerstats['Data_Source'] == 'fbref',
         2017 + playerstats['MatchID'] // 380,
         playerstats['Season'],
     )
 
-    # Team_Attack_Rating is not a column in player_match_stats.csv -- fill it
-    # entirely from team_ratings_history.csv (per-match team attack ratings).
-    # Season is part of the key: without it every row took the first season that
-    # fixture occurred (often 2017), which the club-change adjustment below reads
-    # (CHANGELOG §85).
+    # The team's attack rating at each match, from team_ratings_history.csv; the club-change adjustment in
+    # build_output_table reads it. Season must be in the key, or a fixture takes its first season's rating (§85).
     home_atk = matchlogs[['Season', 'Home', 'Away', 'Home_Attack_Rating']].rename(
         columns={'Home': 'Team', 'Away': 'Opponent', 'Home_Attack_Rating': 'Team_Attack_Rating'})
     home_atk['Venue'] = 'Home'
@@ -306,44 +216,38 @@ def prepare_player_stats(playerstats: pd.DataFrame, matchlogs: pd.DataFrame, dat
     return playerstats.assign(_Chrono=chrono_order(playerstats, data)).sort_values('_Chrono').reset_index(drop=True)
 
 
-def _calibrated_xag(playerstats: pd.DataFrame, data: Path) -> np.ndarray:
-    """Expected assists calibrated to assists by match slot (§243); a row without a slot takes the player's most
-    common slot, else the overall factor."""
-    from fpl_model.player_ratings.xag_source_scale import CANON, assist_factors
+def _calibrate_xag(playerstats: pd.DataFrame, data: Path) -> np.ndarray:
+    """Return xAG with FPL-era forward and centre-back rows scaled by their slot's assists per expected assist (§243).
+
+    A row without a slot takes the player's most common slot.
+    """
+    from fpl_model.player_ratings.xag_source_scale import compute_assist_factors
     fpl = playerstats['Data_Source'].eq('FPL_API').to_numpy()
     slot = playerstats['_MatchPos'].map(CANON)
     modal = (playerstats.assign(_s=slot).dropna(subset=['_s'])
              .groupby('Player')['_s'].agg(lambda s: s.value_counts().index[0]))
     slot = slot.fillna(playerstats['Player'].map(modal))
-
-    def factors_for(table, slots=None):
-        f = slot.map(table).fillna(table['overall'])
-        if slots is not None:
-            f = f.where(slot.isin(slots), 1.0)
-        return f.to_numpy()
-
-    opta = assist_factors(data, "opta")
-    keep = ["FW", "CB"] if XAG_CALIBRATION == "fw_cb" else None
-    new = np.where(fpl, playerstats['xAG'] * factors_for(opta, keep), playerstats['xAG'])
-    if XAG_CALIBRATION == "both":
-        new = np.where(fpl, new, playerstats['xAG'] * factors_for(assist_factors(data, "fbref")))
-    print(f"[§243] xAG calibrated to assists ({XAG_CALIBRATION}); Opta factors "
-          + ", ".join(f"{k} {v:.3f}" for k, v in sorted(opta.items())))
-    return new
+    opta = compute_assist_factors(data, "opta")
+    factor = slot.map(opta).where(slot.isin(["FW", "CB"]), 1.0).to_numpy()
+    print(f"[§243] xAG calibrated to assists for forwards ({opta['FW']:.3f}) and centre-backs ({opta['CB']:.3f})")
+    return np.where(fpl, playerstats['xAG'] * factor, playerstats['xAG'])
 
 
 def sub_uplift(kind, is_starter, minutes):
+    """Return the substitute uplift for a row's minutes band; 1 for a starter or an unknown start flag."""
     if str(is_starter).lower() != 'false':
         return 1.0
     return next(u for upper, u in SUB_UPLIFT[kind] if minutes <= upper)
 
 
-# Since §110 the loop's multiplier is the one the forecast applies (build_simulation_features.py):
-# the opponent's pre-match Defense_Rating / that season's mean, keyed on (Season, Team, Opponent, Venue).
-# It used to be the player's team's predicted goals keyed on MatchID: in 2017-2024 that also divided
-# out his own team's attack (inflating weak-attack players), and FPL-era MatchIDs don't match, so 2025+
-# rows got ~1 (CHANGELOG §78, §79, §110).
 def build_concede_lookup(matchlogs):
+    """Return the goals each opponent is expected to concede, keyed on (Season, Team, Opponent, Venue).
+
+    The value is the opponent's pre-match Defense_Rating scaled so the season's mean is AVG_NPG_CONCEDED: the same
+    multiplier the forecast applies in build_simulation_features.py. Never key this on MatchID: FPL-era MatchIDs are
+    per-row IDs, not match IDs. Never use the team's own predicted goals instead: they also divide out the player's own
+    team's attack (§110).
+    """
     concede = {}
     season_mean = pd.concat([
         matchlogs[["Season", "Home_Defense_Rating"]].rename(columns={"Home_Defense_Rating": "Def"}),
@@ -351,24 +255,26 @@ def build_concede_lookup(matchlogs):
     ]).groupby("Season")["Def"].mean()
     for _, row in matchlogs.iterrows():
         season, home_team, away_team = row["Season"], row["Home"], row["Away"]
-        scale = AVG_CONCEDED / season_mean[season]
+        scale = AVG_NPG_CONCEDED / season_mean[season]
         concede[(season, home_team, away_team, "Home")] = row["Away_Defense_Rating"] * scale
         concede[(season, away_team, home_team, "Away")] = row["Home_Defense_Rating"] * scale
     return concede
 
 
-# ---------------------------------------------------------------------------------------------------------------------
-# Step 3: starting ratings from transfers.csv
-# ---------------------------------------------------------------------------------------------------------------------
 class InitialRatings(NamedTuple):
     initial: pd.DataFrame          # every branch: the loop's starting ratings
-    first_season: pd.DataFrame     # every branch but 'second season': fallback for players never seen
+    first_season: pd.DataFrame     # every branch but 'second season': the fallback for players with no match
     second_season: pd.DataFrame    # returners' new-league priors, blended in at their first match back
-    youth: pd.DataFrame
+    youth: pd.DataFrame            # youth rows, which take PRIOR_K_YOUTH
 
 
 def build_initial_ratings(transfers_df, positions_df, leagues_df, data: Path = _DATA) -> InitialRatings:
-    """The six transfers.csv branches, the new-team factor, then the file-based priors (§103, §128)."""
+    """Return the starting ratings of every transfers.csv row.
+
+    Six branches by row type (keepers, 2016 baselines, arrivals since 2017, missed seasons, youth, second seasons),
+    then the new team's attack factor, then the fitted new-player priors from new_player_priors.csv, which replace the
+    rows they cover (§103).
+    """
     transfers_df = transfers_df.copy()
     rates = positions_df[['Pos', 'NPG/90', 'Assists/90']]
     coefficients = leagues_df[['League', 'Coefficient']]
@@ -378,16 +284,16 @@ def build_initial_ratings(transfers_df, positions_df, leagues_df, data: Path = _
     gk_df['Initial_NPG_Rating'] = gk_df['NPG/90']
     gk_df['Initial_Assist_Rating'] = gk_df['Assists/90']
 
+    # 2016 rows hold Premier League output from before the match data starts.
     transfers_2016_df = transfers_df[(transfers_df['Season'] == 2016) & (transfers_df['Pos'] != 'GK')]
     transfers_2016_df = transfers_2016_df.merge(rates, on='Pos', how='left')
-    transfers_2016_df = _pos_rates.apply_season_rates(transfers_2016_df)  # §246; no-op unless GOAL_MODEL_POSITION_RATES
     transfers_2016_df['Initial_NPG_Rating'] = (
-        (transfers_2016_df['NPG_Old'] + transfers_2016_df['NPG/90'] * minutes_constant / 90) /
-        ((transfers_2016_df['Min_Old'] / 90) + minutes_constant / 90)
+        (transfers_2016_df['NPG_Old'] + transfers_2016_df['NPG/90'] * POSITION_PRIOR_MINUTES / 90) /
+        ((transfers_2016_df['Min_Old'] / 90) + POSITION_PRIOR_MINUTES / 90)
     )
     transfers_2016_df['Initial_Assist_Rating'] = (
-        (transfers_2016_df['Assists_Old'] + transfers_2016_df['Assists/90'] * minutes_constant / 90) /
-        ((transfers_2016_df['Min_Old'] / 90) + minutes_constant / 90)
+        (transfers_2016_df['Assists_Old'] + transfers_2016_df['Assists/90'] * POSITION_PRIOR_MINUTES / 90) /
+        ((transfers_2016_df['Min_Old'] / 90) + POSITION_PRIOR_MINUTES / 90)
     )
 
     transfers_df['npxG_Old'] = transfers_df['npxG_Old'].fillna(transfers_df['NPG_Old'])
@@ -402,84 +308,65 @@ def build_initial_ratings(transfers_df, positions_df, leagues_df, data: Path = _
     ]
     since_2017 = since_2017.merge(coefficients, on='League', how='left')
     since_2017 = since_2017.merge(rates, on='Pos', how='left')
-    since_2017 = _pos_rates.apply_season_rates(since_2017)  # §246; no-op unless GOAL_MODEL_POSITION_RATES
     since_2017['Initial_NPG_Rating'] = (
-        (league_coefficient_multiplier * since_2017['Coefficient'] / epl_coefficient) *
-        (since_2017['npxG_Old'] + since_2017['NPG/90'] * minutes_constant / 90) /
-        ((since_2017['Min_Old'] / 90) + minutes_constant / 90)
+        (LEAGUE_COEFFICIENT_MULTIPLIER * since_2017['Coefficient'] / epl_coefficient) *
+        (since_2017['npxG_Old'] + since_2017['NPG/90'] * POSITION_PRIOR_MINUTES / 90) /
+        ((since_2017['Min_Old'] / 90) + POSITION_PRIOR_MINUTES / 90)
     )
     since_2017['Initial_Assist_Rating'] = (
-        (league_coefficient_multiplier * since_2017['Coefficient'] / epl_coefficient) *
-        (since_2017['xAG_Old'] + since_2017['Assists/90'] * minutes_constant / 90) /
-        ((since_2017['Min_Old'] / 90) + minutes_constant / 90)
+        (LEAGUE_COEFFICIENT_MULTIPLIER * since_2017['Coefficient'] / epl_coefficient) *
+        (since_2017['xAG_Old'] + since_2017['Assists/90'] * POSITION_PRIOR_MINUTES / 90) /
+        ((since_2017['Min_Old'] / 90) + POSITION_PRIOR_MINUTES / 90)
     )
 
     missed = transfers_df[(transfers_df['Notes'] == 'missed season') & (transfers_df['Pos'] != 'GK')]
     missed = missed.merge(coefficients, on='League', how='left')
     missed = missed.merge(rates, on='Pos', how='left')
-    missed = _pos_rates.apply_season_rates(missed)  # §246; no-op unless GOAL_MODEL_POSITION_RATES
-    half = minutes_constant / 2
+    half = POSITION_PRIOR_MINUTES / 2
     missed['Initial_NPG_Rating'] = np.where(
         missed['League'] == 'Premier League',
         ((missed['NPG_Old'] + missed['NPG/90'] * half / 90) / ((missed['Min_Old'] / 90) + half / 90)),
-        (league_coefficient_multiplier * missed['Coefficient'] / epl_coefficient) *
+        (LEAGUE_COEFFICIENT_MULTIPLIER * missed['Coefficient'] / epl_coefficient) *
         (missed['npxG_Old'] + missed['NPG/90'] * half / 90) / ((missed['Min_Old'] / 90) + half / 90)
     )
     missed['Initial_Assist_Rating'] = np.where(
         missed['League'] == 'Premier League',
         ((missed['Assists_Old'] + missed['Assists/90'] * half / 90) / ((missed['Min_Old'] / 90) + half / 90)),
-        (league_coefficient_multiplier * missed['Coefficient'] / epl_coefficient) *
+        (LEAGUE_COEFFICIENT_MULTIPLIER * missed['Coefficient'] / epl_coefficient) *
         (missed['xAG_Old'] + missed['Assists/90'] * half / 90) / ((missed['Min_Old'] / 90) + half / 90)
     )
 
+    # Youth players have no senior output to start from.
     youth_df = transfers_df[(transfers_df['Notes'] == 'youth') & (transfers_df['Pos'] != 'GK')]
     youth_df = youth_df.merge(rates, on='Pos', how='left')
-    youth_df = _pos_rates.apply_season_rates(youth_df)  # §246; no-op unless GOAL_MODEL_POSITION_RATES
-    youth_df['Initial_NPG_Rating'] = np.where(youth_df['Pos'] != 'FW', youth_coefficient * youth_df['NPG/90'],
+    youth_df['Initial_NPG_Rating'] = np.where(youth_df['Pos'] != 'FW', YOUTH_COEFFICIENT * youth_df['NPG/90'],
                                               0.7 * youth_df['NPG/90'])
-    youth_df['Initial_Assist_Rating'] = youth_coefficient * youth_df['Assists/90']
-    # Fitted youth multipliers (§113): when set, one factor per target for every position replaces the 0.75 / 0.7 above.
-    if config.is_set("GOAL_MODEL_YOUTH_NPG"):
-        youth_df['Initial_NPG_Rating'] = config.get("GOAL_MODEL_YOUTH_NPG") * youth_df['NPG/90']
-    if config.is_set("GOAL_MODEL_YOUTH_AST"):
-        youth_df['Initial_Assist_Rating'] = config.get("GOAL_MODEL_YOUTH_AST") * youth_df['Assists/90']
+    youth_df['Initial_Assist_Rating'] = YOUTH_COEFFICIENT * youth_df['Assists/90']
 
+    # Returners' output in the league they come back from; smooth_ratings blends it with their old rating.
     second = transfers_df[(transfers_df['Notes'] == 'second season') & (transfers_df['Pos'] != 'GK')]
     second = second.merge(coefficients, on='League', how='left')
     second = second.merge(rates, on='Pos', how='left')
-    second = _pos_rates.apply_season_rates(second)  # §246; no-op unless GOAL_MODEL_POSITION_RATES
     second['Initial_NPG_Rating'] = (
-        (league_coefficient_multiplier * second['Coefficient'] / epl_coefficient) *
-        (second['npxG_Old'] + second['NPG/90'] * minutes_constant / 90) /
-        ((second['Min_Old'] / 90) + minutes_constant / 90)
+        (LEAGUE_COEFFICIENT_MULTIPLIER * second['Coefficient'] / epl_coefficient) *
+        (second['npxG_Old'] + second['NPG/90'] * POSITION_PRIOR_MINUTES / 90) /
+        ((second['Min_Old'] / 90) + POSITION_PRIOR_MINUTES / 90)
     )
     second['Initial_Assist_Rating'] = (
-        (league_coefficient_multiplier * second['Coefficient'] / epl_coefficient) *
-        (second['xAG_Old'] + second['Assists/90'] * minutes_constant / 90) /
-        ((second['Min_Old'] / 90) + minutes_constant / 90)
+        (LEAGUE_COEFFICIENT_MULTIPLIER * second['Coefficient'] / epl_coefficient) *
+        (second['xAG_Old'] + second['Assists/90'] * POSITION_PRIOR_MINUTES / 90) /
+        ((second['Min_Old'] / 90) + POSITION_PRIOR_MINUTES / 90)
     )
 
     first_season_df = pd.concat([d[_RATING_COLS] for d in (gk_df, transfers_2016_df, since_2017, missed, youth_df)])
     initial_ratings_df = pd.concat([d[_RATING_COLS]
                                     for d in (gk_df, transfers_2016_df, since_2017, missed, youth_df, second)])
     for d in (initial_ratings_df, first_season_df):
-        team_factor = (d['Team_Attack_Rating'] / AVG_CONCEDED) ** weight_team
+        team_factor = (d['Team_Attack_Rating'] / AVG_NPG_CONCEDED) ** TEAM_FACTOR_EXPONENT
         d['Initial_NPG_Rating'] = d['Initial_NPG_Rating'] * team_factor
         d['Initial_Assist_Rating'] = d['Initial_Assist_Rating'] * team_factor
 
-    # ---- returners' new-league prior from a file (§128): replaces only the blend's new-league half ----
-    return_priors_file = config.get("GOAL_MODEL_RETURN_PRIORS_FILE")
-    if return_priors_file:
-        rp = pd.read_csv(return_priors_file, encoding='utf-8-sig')
-        rp_map = {(p, s): (g, a) for p, s, g, a in rp[['Player', 'Season', 'Initial_NPG_Rating',
-                                                       'Initial_Assist_Rating']].itertuples(index=False)}
-        keys = list(zip(second['Player'], second['Season']))
-        hit = [k in rp_map for k in keys]
-        second.loc[hit, 'Initial_NPG_Rating'] = [rp_map[k][0] for k, h in zip(keys, hit) if h]
-        second.loc[hit, 'Initial_Assist_Rating'] = [rp_map[k][1] for k, h in zip(keys, hit) if h]
-        print(f"[§128] returners' new-league prior from {Path(return_priors_file).name}: {sum(hit)} rows")
-
-    # A blank blend input turns the player's rating NaN at his first match back, and NaN sticks for good (§185).
+    # Stop on a blank blend input: it turns the player's rating NaN at his first match back, for good (§185).
     blend_inputs = ['Initial_NPG_Rating', 'Initial_Assist_Rating', 'Prior_Minutes', 'Seasons_Missed']
     bad_blend = second[second[blend_inputs].isna().any(axis=1)]
     if len(bad_blend):
@@ -487,10 +374,9 @@ def build_initial_ratings(transfers_df, positions_df, leagues_df, data: Path = _
                          "Assists_Old, Prior_Minutes, Seasons_Missed; check League and Pos):\n"
                          f"{bad_blend[['Player', 'Season', 'League'] + blend_inputs].to_string(index=False)}")
 
-    # ---- new-player priors (CHANGELOG §103, §104) ----
-    # For arrivals in the league groups that passed the out-of-time test (Adopted), the prior comes from
-    # new_player_priors.csv (build_new_player_priors.py). Those values already carry their own fitted
-    # new-team factor, so they replace the rating after the weight_team step above.
+    # Arrivals in the league groups whose fitted prior passed the out-of-time test take it from
+    # new_player_priors.csv (§103, §104). It carries its own fitted new-team factor, so it replaces the rating after
+    # the team factor above rather than before.
     new_priors_file = config.get("GOAL_MODEL_NEW_PRIORS_FILE") or paths.current_file('new_player_priors.csv', root=data)
     if new_priors_file.exists():
         npr = pd.read_csv(new_priors_file, encoding='utf-8-sig')
@@ -510,8 +396,8 @@ def build_initial_ratings(transfers_df, positions_df, leagues_df, data: Path = _
     return InitialRatings(initial_ratings_df, first_season_df, second, youth_df)
 
 
-def _pu_branch(notes, season, league, pos):
-    """Entry type of a transfers.csv row (None = not an entrant), as validate_position_rates._branch."""
+def _classify_entrant(notes, season, league, pos):
+    """Return a transfers.csv row's entry type for the position update, or None if it is not an entrant."""
     notes = notes if isinstance(notes, str) else ""
     if not isinstance(pos, str) or "GK" in pos:
         return None
@@ -522,25 +408,26 @@ def _pu_branch(notes, season, league, pos):
     return None
 
 
-def entrant_rows(transfers_df) -> dict:
-    """(Player, Season) -> (entry type or None, listed Pos) for the §249 position update."""
+def index_entrants(transfers_df) -> dict:
+    """Return {(Player, Season): (entry type or None, listed Pos)} for the entrant position update."""
     rows = {}
-    for second in (False, True):   # a 'second season' row wins a (player, season) tie, as initial_ratings_df's order
+    for second in (False, True):   # a 'second season' row wins a (player, season) tie, as in initial_ratings_df
         for r in transfers_df.itertuples(index=False):
             if (r.Notes == 'second season') == second:
-                rows[(r.Player, r.Season)] = (_pu_branch(r.Notes, r.Season, r.League, r.Pos), r.Pos)
+                rows[(r.Player, r.Season)] = (_classify_entrant(r.Notes, r.Season, r.League, r.Pos), r.Pos)
     return rows
 
 
-def transfer_groups(transfers_df) -> dict:
-    """Player -> (seasons, position group of each transfers.csv row's first listed position), for the §235 floor."""
+def build_listed_group_lookup(transfers_df) -> dict:
+    """Return {Player: (seasons, group of each row's first listed position)} for the centre-back floor."""
     tg = transfers_df[['Player', 'Season', 'Pos']].dropna().copy()
-    tg['g'] = tg['Pos'].str.split(',').str[0].str.strip().map(_TRANSFER_GROUP)
+    tg['g'] = tg['Pos'].str.split(',').str[0].str.strip().map(_LISTED_POSITION_GROUP)
     tg = tg.sort_values('Season', kind='stable')
     return {p: (g['Season'].to_numpy(), g['g'].to_numpy()) for p, g in tg.groupby('Player')}
 
 
-def _transfer_group(groups, player, season):
+def _find_listed_group(groups, player, season):
+    """Return the player's group from his latest transfers.csv row up to `season`, or None."""
     v = groups.get(player)
     if v is None:
         return None
@@ -548,47 +435,64 @@ def _transfer_group(groups, player, season):
     return v[1][i] if i >= 0 and isinstance(v[1][i], str) else None
 
 
-# ---------------------------------------------------------------------------------------------------------------------
-# Step 4: the smoothing loop
-# ---------------------------------------------------------------------------------------------------------------------
 @dataclass
 class LoopContext:
+    """The lookups smooth_ratings needs besides the match rows."""
     priors: InitialRatings
-    single_positions: pd.DataFrame      # indexed by Pos
-    entrants: dict                      # entrant_rows()
-    groups: dict                        # transfer_groups()
-    role: RoleFactor | None = None
-    move: MoveTable | None = None
+    position_rates: pd.DataFrame        # indexed by Pos
+    entrants: dict                      # index_entrants()
+    listed_groups: dict                        # build_listed_group_lookup()
 
 
 def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
-    second_season_df, initial_ratings_df = ctx.priors.second_season, ctx.priors.initial
-    pu_single, role, move = ctx.single_positions, ctx.role, ctx.move
+    """Run the rating loop over every match row in order and return the final ratings.
 
-    def pu_listed(pos):
-        prior, _ = position_prior(pos, pu_single)
+    Before each match the player's rating predicts his npxG and xAG per 90 (venue, opponent and substitute factors
+    applied); after it, the rating moves towards the actual by a learning rate that starts at 1 / (matches + K) and
+    never falls below its floor, scaled by minutes / 90. The starting rating counts as K matches of evidence: with K =
+    16, a player's first full match moves his rating 1/16 of the way towards the actual, and the floor takes over
+    after 24 matches for xAG, 13 for npxG and 40 for centre-backs' npxG, at the default floors.
+
+    Every run replays the whole history rather than adding the new gameweek to last week's ratings, because past
+    inputs change between runs: the new-player priors and red-card factors are rebuilt just before this stage, part
+    1 re-derives past matches' goals, penalties and red-card npxG and re-pulls gameweeks FPL hasn't checked yet
+    (§266), and transfers.csv is edited by hand. Updating only the new matches would mix old and new versions of
+    those inputs. It would also need the loop's state (match counts, career totals) saved between runs, which the
+    output doesn't hold. A full replay takes about 2 minutes, and its output depends only on the input files.
+
+    Args:
+        player_stats: prepare_player_stats' rows.
+        concede_lu: build_concede_lookup's table.
+        ctx: Starting ratings and lookups.
+
+    Returns:
+        ({player: (npxG rating, xAG rating)}, squared error per row for npxG, the same for xAG).
+    """
+    second_season_df, initial_ratings_df = ctx.priors.second_season, ctx.priors.initial
+    position_rates = ctx.position_rates
+
+    def listed_rates(pos):
+        prior, _ = position_prior(pos, position_rates)
         return (prior['NPG/90'], prior['Assists/90'])
 
     ratings = {}
-    total_npg_sq = 0.0   # squared error of match npxG / xAG, predicted before each match (the project's scoring rule)
-    total_ast_sq = 0.0
+    total_npxg_sq = 0.0
+    total_xag_sq = 0.0
     n_rows = 0
     player_stats["PriorMatches"] = player_stats.groupby("Player").cumcount()
 
     youth_keys = set(zip(ctx.priors.youth["Player"], ctx.priors.youth["Season"]))
-    youth_start = set()                 # players whose rating started from a youth row (§126)
+    youth_start = set()                 # players whose rating started from a youth row
     prematch_rows = []
-    role_p, role_l0 = {}, {}            # role factor (§172); inert unless GOAL_MODEL_ROLE_K_*
-    move_last = {}                      # move factors (§173); inert unless GOAL_MODEL_MOVE_TABLE
-    last_group = {}                     # player -> group of his last match with a position (§235)
-    pos_update = {}                     # player -> entrant position-update state (§249)
-    n_pu_shifted = 0
+    last_group = {}                     # player -> group of his last match with a slot
+    entrant_states = {}                 # player -> entrant position-update state
+    n_shifted = 0
 
     for _, row in player_stats.iterrows():
         minutes = row.get("Minutes", 0)
         if minutes <= 0:
             continue
-        pu_start = None                 # (entry type, Pos) when an entrant segment starts at this row (§249)
+        entrant_start = None                 # (entry type, Pos) when an entrant's segment starts at this row
         player = row["Player"]
         venue = row["Venue"]
         opp = row["Opponent"]
@@ -599,216 +503,183 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
 
         if ((second_season_df["Player"] == player) & (second_season_df["Season"] == season)).any():
             player_season_matches = player_stats[(player_stats["Player"] == player) & (player_stats["Season"] == season)]
-            # A returner with no earlier logged rating (his first-stint transfers.csv row missing) would
-            # crash here; his "second season" row then simply serves as his starting rating (overnight 10-30).
+            # A returner with no earlier rating (his first-stint transfers.csv row is missing) starts from his
+            # 'second season' row alone.
             if m_id == player_season_matches.iloc[0]["MatchID"] and player not in ratings:
                 print(f"WARNING: {player} ({season}) is a 'second season' row without an earlier rating; "
                       f"its prior is used as his starting rating")
             elif m_id == player_season_matches.iloc[0]["MatchID"]:
-                prev_rating_npg, prev_rating_ast = ratings[player]
+                prev_npxg_rating, prev_xag_rating = ratings[player]
                 initial_row = second_season_df[(second_season_df["Player"] == player)
                                                & (second_season_df["Season"] == season)]
                 if not initial_row.empty:
-                    initial_npg = initial_row["Initial_NPG_Rating"].values[0]
-                    initial_ast = initial_row["Initial_Assist_Rating"].values[0]
+                    initial_npxg = initial_row["Initial_NPG_Rating"].values[0]
+                    initial_xag = initial_row["Initial_Assist_Rating"].values[0]
                     prior_min = initial_row["Prior_Minutes"].values[0]
                     seasons_out = initial_row["Seasons_Missed"].values[0]
                     # RETURN_H minutes of discount per season away (§114); inf = the new-league prior only
                     w = 0.0 if np.isinf(RETURN_H) else prior_min / (prior_min + RETURN_H * seasons_out)
-                    new_rating_npg = w * prev_rating_npg + (1 - w) * initial_npg
-                    new_rating_ast = w * prev_rating_ast + (1 - w) * initial_ast
-                    ratings[player] = (new_rating_npg, new_rating_ast)
-                    pu_start = ("second season", initial_row["Pos"].values[0])
+                    blended_npxg = w * prev_npxg_rating + (1 - w) * initial_npxg
+                    blended_xag = w * prev_xag_rating + (1 - w) * initial_xag
+                    ratings[player] = (blended_npxg, blended_xag)
+                    entrant_start = ("second season", initial_row["Pos"].values[0])
 
-        size = row["PriorMatches"]
-        # The starting rating counts as PRIOR_K matches; once 1/(size+K) falls to ALPHA the fixed rate
-        # takes over. K = 5 reproduces the original rule (1/(size+5) below 35 matches) exactly; 16 since §112.
-        k_prior = PRIOR_K_YOUTH if player in youth_start else PRIOR_K
-        alpha_eff = max(1 / (size + k_prior), ALPHA) * (minutes / 90.0)
-
-        venue_coefficient = home_advantage if venue == "Home" else (2 - home_advantage)
-        opp_concede = concede_lu.get((season, row["Team"], opp, venue), AVG_CONCEDED)
+        venue_coefficient = HOME_ADVANTAGE if venue == "Home" else (2 - HOME_ADVANTAGE)
+        opp_concede = concede_lu.get((season, row["Team"], opp, venue), AVG_NPG_CONCEDED)
 
         if player in ratings:
-            g_rating, a_rating = ratings[player]
+            npxg_rating, xag_rating = ratings[player]
         else:
-            # find the most recent transfers.csv row valid as of this point in
-            # time (Season <= this match's season) -- not an exact-season match,
-            # since a player's transfers.csv baseline season and their actual
-            # first tracked match season don't always coincide
+            # First match: start from his latest transfers.csv row up to this season. Not an exact-season match: a
+            # row's season and the player's first match in the data don't always coincide.
             candidates = initial_ratings_df[
                 (initial_ratings_df['Player'] == player) & (initial_ratings_df['Season'] <= season)
             ].sort_values('Season')
             if candidates.empty:
-                # no transfers.csv row valid as of this point in time
-                continue
-            g_rating = candidates['Initial_NPG_Rating'].values[-1]
-            pu_start = ctx.entrants.get((player, candidates['Season'].values[-1]), (None, None))
-            a_rating = candidates['Initial_Assist_Rating'].values[-1]
+                continue    # no transfers.csv row yet: the player isn't rated
+            npxg_rating = candidates['Initial_NPG_Rating'].values[-1]
+            entrant_start = ctx.entrants.get((player, candidates['Season'].values[-1]), (None, None))
+            xag_rating = candidates['Initial_Assist_Rating'].values[-1]
             if (player, candidates['Season'].values[-1]) in youth_keys:
                 youth_start.add(player)
-                alpha_eff = max(1 / (size + PRIOR_K_YOUTH), ALPHA) * (minutes / 90.0)
 
-        pu = None
+        prior_matches = row["PriorMatches"]
+        k_prior = PRIOR_K_YOUTH if player in youth_start else PRIOR_K
+        alpha_xag = max(1 / (prior_matches + k_prior), ALPHA) * (minutes / 90.0)
+
+        state = None
         if POS_UPDATE:
-            if pu_start is not None:
-                if pu_start[0] is not None:
-                    pos_update[player] = {"s0": int(row["_PosSeason"]), "pl": pu_listed(pu_start[1]), "s": [1.0, 1.0],
-                                          "d": [0.0, 0.0], "sw": 0.0, "swr": [0.0, 0.0]}
+            # Start a new entrant segment, or end the update when a non-entrant row starts here.
+            if entrant_start is not None:
+                if entrant_start[0] is not None:
+                    # s0: first season; pl: listed position's (npxG, xAG) rates; s: share of the starting rating
+                    # still in each rating; d: the shift applied so far; sw, swr: minutes / 90 played in known slots,
+                    # and those minutes times each slot's rates.
+                    entrant_states[player] = {"s0": int(row["_PosSeason"]), "pl": listed_rates(entrant_start[1]),
+                                              "s": [1.0, 1.0], "d": [0.0, 0.0], "sw": 0.0, "swr": [0.0, 0.0]}
                 else:
-                    pos_update.pop(player, None)
-            pu = pos_update.get(player)
-            if pu is not None and int(row["_PosSeason"]) > pu["s0"] + 1:
-                del pos_update[player]   # past his first two seasons: the shift stays, it stops moving
-                pu = None
-            if pu is not None:
-                d = [(POS_UPDATE_KPOS * pu["pl"][k] + pu["swr"][k]) / (POS_UPDATE_KPOS + pu["sw"]) - pu["pl"][k]
+                    entrant_states.pop(player, None)
+            state = entrant_states.get(player)
+            if state is not None and int(row["_PosSeason"]) > state["s0"] + 1:
+                del entrant_states[player]   # past his first two seasons: the shift stays, it stops moving
+                state = None
+            if state is not None:
+                # Entrant position update (§247, §249): for a player in his first two seasons, the shift is
+                # c x s x (p - listed rate), where s is the share of the starting rating still in the rating and p
+                # blends the listed rate (weight POS_UPDATE_KPOS) with the rates of the slots he has played (minutes /
+                # 90 each). The rating moves by the change in the shift since his last match.
+                d = [(POS_UPDATE_KPOS * state["pl"][k] + state["swr"][k]) / (POS_UPDATE_KPOS + state["sw"]) - state["pl"][k]
                      for k in (0, 1)]
-                g_rating += POS_UPDATE_C[0] * pu["s"][0] * (d[0] - pu["d"][0])
-                a_rating += POS_UPDATE_C[1] * pu["s"][1] * (d[1] - pu["d"][1])
-                n_pu_shifted += d != pu["d"]
-                pu["d"] = d
+                npxg_rating += POS_UPDATE_C[0] * state["s"][0] * (d[0] - state["d"][0])
+                xag_rating += POS_UPDATE_C[1] * state["s"][1] * (d[1] - state["d"][1])
+                n_shifted += d != state["d"]
+                state["d"] = d
 
-        # Per-90 predictions, compared with npxg90/xag90: the rating is a per-90 rate, as the
-        # forecast uses it (x xMins/90). These used to carry an extra x 90/minutes, which made
-        # the loop learn per-appearance rates and under-rate part-time players (CHANGELOG §86, §87).
-        # (Kept as one left-to-right product: regrouping the factors changes the floating-point result.)
-        up_g, up_a = sub_uplift("npxG", row["_IsStarter"], minutes), sub_uplift("xAG", row["_IsStarter"], minutes)
-        pred_goals_90 = g_rating * venue_coefficient * (opp_concede / AVG_CONCEDED) ** OPP_BETA_NPG * up_g
-        pred_ast_90 = a_rating * venue_coefficient * (opp_concede / AVG_CONCEDED) ** OPP_BETA_AST * up_a
+        # Per-90 predictions, compared with the per-90 actuals: the rating is a per-90 rate, as the forecast uses it.
+        # Never scale the prediction by minutes again here: the loop would learn per-appearance rates and under-rate
+        # part-time players (§86, §87). Keep each product in this order; regrouping changes the floating-point result.
+        uplift_npxg, uplift_xag = sub_uplift("npxG", row["_IsStarter"], minutes), sub_uplift("xAG", row["_IsStarter"], minutes)
+        pred_npxg_90 = npxg_rating * venue_coefficient * (opp_concede / AVG_NPG_CONCEDED) ** OPP_BETA_NPG * uplift_npxg
+        pred_xag_90 = xag_rating * venue_coefficient * (opp_concede / AVG_NPG_CONCEDED) ** OPP_BETA_AST * uplift_xag
         weight = minutes / 90.0
-        role_extra = ()
-        if role is not None:
-            rec = role.table.get((int(row["_LogSeason"]), row["Team"], opp, venue, player))
-            p_now, line_now = role_p.get(player), None
-            if rec is not None:
-                p_now, line_now, role_p[player] = rec[0], rec[1], rec[2]
-                role_l0.setdefault(player, line_now)
-            m1_g = m1_a = o1_g = o1_a = 1.0
-            if player in role_l0 and rec is not None and rec[4] == 0:
-                pass    # first start: no history yet, so the honest factor is 1
-            elif player in role_l0 and p_now is not None:
-                l0 = role_l0[player]
-                m1_g = float(p_now @ role.rate_npg / role.rate_npg[l0])
-                m1_a = float(p_now @ role.rate_ast / role.rate_ast[l0])
-                o1_g = role.rate_npg[line_now] / role.rate_npg[l0] if line_now is not None else m1_g
-                o1_a = role.rate_ast[line_now] / role.rate_ast[l0] if line_now is not None else m1_a
-            h_g = _role_mult(m1_g, role.k_npg_up, role.k_npg_down)
-            h_a = _role_mult(m1_a, role.k_ast_up, role.k_ast_down)
-            pred_goals_90 *= _role_mult(o1_g, role.k_npg_up, role.k_npg_down)
-            pred_ast_90 *= _role_mult(o1_a, role.k_ast_up, role.k_ast_down)
-            role_extra = (pred_goals_90 * h_g / _role_mult(o1_g, role.k_npg_up, role.k_npg_down),
-                          pred_ast_90 * h_a / _role_mult(o1_a, role.k_ast_up, role.k_ast_down), m1_g, m1_a)
 
-        total_npg_sq += ((npxg90 - pred_goals_90) * weight) ** 2
-        total_ast_sq += ((xag90 - pred_ast_90) * weight) ** 2
+        total_npxg_sq += ((npxg90 - pred_npxg_90) * weight) ** 2
+        total_xag_sq += ((xag90 - pred_xag_90) * weight) ** 2
         n_rows += 1
 
         if PREMATCH_LOG:
             prematch_rows.append((player, row["Team"], opp, venue, int(m_id), row["Data_Source"],
-                                  int(row["_LogSeason"]), float(g_rating), float(a_rating),
-                                  float(npxg90), float(pred_goals_90), float(xag90),
-                                  float(pred_ast_90), float(weight),
-                                  float(opp_concede / AVG_CONCEDED), str(row["_IsStarter"])) + role_extra)
+                                  int(row["_LogSeason"]), float(npxg_rating), float(xag_rating),
+                                  float(npxg90), float(pred_npxg_90), float(xag90),
+                                  float(pred_xag_90), float(weight),
+                                  float(opp_concede / AVG_NPG_CONCEDED), str(row["_IsStarter"])))
 
+        # The row's position group decides the npxG floor.
         grp = _MATCH_GROUP.get(row["_MatchPos"]) if isinstance(row["_MatchPos"], str) else None
         if grp is None:
-            grp = last_group.get(player, _transfer_group(ctx.groups, player, row["_PosSeason"]))
+            grp = last_group.get(player, _find_listed_group(ctx.listed_groups, player, row["_PosSeason"]))
         if grp is not None:
             last_group[player] = grp
-        # same schedule as alpha_eff, with the npxG floor (§233; centre-backs §235)
-        k_used = PRIOR_K_YOUTH if player in youth_start else PRIOR_K
-        alpha_npg = max(1 / (size + k_used), ALPHA_NPG_CB if grp == "CB" else ALPHA_NPG) * (minutes / 90.0)
-        upd_g, upd_a = pred_goals_90 > 0, pred_ast_90 > 0
-        if pred_goals_90 > 0:
-            ratio = npxg90 / pred_goals_90
-            g_rating *= 1 + alpha_npg * (ratio - 1)
-        if pred_ast_90 > 0:
-            ratio = xag90 / pred_ast_90
-            a_rating *= 1 + alpha_eff * (ratio - 1)
-        if pu is not None:
-            # A shift can take a rating to 0 or below (an entrant listed far above the slots he plays). The update
-            # above is r + alpha x (actual / multiplier - r) whenever the prediction is positive; apply that same
-            # form here too, so the rating keeps learning and the loop stays the linear rule §247's replay scored.
-            m_g = venue_coefficient * (opp_concede / AVG_CONCEDED) ** OPP_BETA_NPG * up_g
-            m_a = venue_coefficient * (opp_concede / AVG_CONCEDED) ** OPP_BETA_AST * up_a
-            if not upd_g and g_rating <= 0 and m_g > 0:
-                g_rating += alpha_npg * (npxg90 / m_g - g_rating)
-                upd_g = True
-            if not upd_a and a_rating <= 0 and m_a > 0:
-                a_rating += alpha_eff * (xag90 / m_a - a_rating)
-                upd_a = True
-            pu["s"][0] *= 1 - (alpha_npg if upd_g else 0.0)
-            pu["s"][1] *= 1 - (alpha_eff if upd_a else 0.0)
-            slot = _PU_SLOT.get(row["_MatchPos"]) if isinstance(row["_MatchPos"], str) else None
+        alpha_npxg = max(1 / (prior_matches + k_prior), ALPHA_NPG_CB if grp == "CB" else ALPHA_NPG) * (minutes / 90.0)
+        updated_npxg, updated_xag = pred_npxg_90 > 0, pred_xag_90 > 0
+        if pred_npxg_90 > 0:
+            ratio = npxg90 / pred_npxg_90
+            npxg_rating *= 1 + alpha_npxg * (ratio - 1)
+        if pred_xag_90 > 0:
+            ratio = xag90 / pred_xag_90
+            xag_rating *= 1 + alpha_xag * (ratio - 1)
+        if state is not None:
+            # A shift can take a rating to 0 or below (an entrant listed far above the slots he plays), where the
+            # update above can't move it. Apply the same update in its additive form, r + alpha x (actual /
+            # multiplier - r), so the rating keeps learning, as in the replay the position update was tested on (§247).
+            mult_npxg = venue_coefficient * (opp_concede / AVG_NPG_CONCEDED) ** OPP_BETA_NPG * uplift_npxg
+            mult_xag = venue_coefficient * (opp_concede / AVG_NPG_CONCEDED) ** OPP_BETA_AST * uplift_xag
+            if not updated_npxg and npxg_rating <= 0 and mult_npxg > 0:
+                npxg_rating += alpha_npxg * (npxg90 / mult_npxg - npxg_rating)
+                updated_npxg = True
+            if not updated_xag and xag_rating <= 0 and mult_xag > 0:
+                xag_rating += alpha_xag * (xag90 / mult_xag - xag_rating)
+                updated_xag = True
+            # The starting rating's share decays with each update; the played slots add to the position evidence.
+            state["s"][0] *= 1 - (alpha_npxg if updated_npxg else 0.0)
+            state["s"][1] *= 1 - (alpha_xag if updated_xag else 0.0)
+            slot = _POSITION_UPDATE_SLOTS.get(row["_MatchPos"]) if isinstance(row["_MatchPos"], str) else None
             if slot is not None:
-                pu["sw"] += weight
-                pu["swr"][0] += weight * pu_single.at[slot, 'NPG/90']
-                pu["swr"][1] += weight * pu_single.at[slot, 'Assists/90']
-        if move is not None:
-            mv = move.keys.get((int(row["_LogSeason"]), row["Team"], opp, venue, player))
-            if mv is not None:
-                last = move_last.get(player)
-                if last is not None and last[0] == mv["new"]:   # back to the line before the last move
-                    g_rating, a_rating = g_rating / last[1], a_rating / last[2]
-                    del move_last[player]
-                else:
-                    d = "forward" if mv["fwd"] else "back"
-                    fg, fa = move.factors["npxG"][d], move.factors["xAG"][d]
-                    g_rating, a_rating = g_rating * fg, a_rating * fa
-                    move_last[player] = (mv["ref"], fg, fa)
-        if not (np.isfinite(g_rating) and np.isfinite(a_rating)):
-            raise SystemExit(f"NaN rating for {player} ({season} v {opp}): NPG {g_rating}, assists {a_rating}; "
+                state["sw"] += weight
+                state["swr"][0] += weight * position_rates.at[slot, 'NPG/90']
+                state["swr"][1] += weight * position_rates.at[slot, 'Assists/90']
+        if not (np.isfinite(npxg_rating) and np.isfinite(xag_rating)):
+            raise SystemExit(f"NaN rating for {player} ({season} v {opp}): NPG {npxg_rating}, assists {xag_rating}; "
                              f"check his transfers.csv rows (§185)")
-        ratings[player] = (g_rating, a_rating)
+        ratings[player] = (npxg_rating, xag_rating)
 
-    mse_npg = total_npg_sq / n_rows if n_rows else 0.0
-    mse_ast = total_ast_sq / n_rows if n_rows else 0.0
-    print(f"Squared error per player-match, all seasons: npxG {mse_npg:.5f}  xAG {mse_ast:.5f} "
+    mse_npxg = total_npxg_sq / n_rows if n_rows else 0.0
+    mse_xag = total_xag_sq / n_rows if n_rows else 0.0
+    print(f"Squared error per player-match, all seasons: npxG {mse_npxg:.5f}  xAG {mse_xag:.5f} "
           f"(held-out figures: tools/accuracy_report.py)")
     if POS_UPDATE:
         print(f"[§249] entrant position update on (c npxG {POS_UPDATE_C[0]}, xAG {POS_UPDATE_C[1]}, Kpos "
-              f"{POS_UPDATE_KPOS:g}): {n_pu_shifted} rows shifted")
+              f"{POS_UPDATE_KPOS:g}): {n_shifted} rows shifted")
     if PREMATCH_LOG:
         pd.DataFrame(prematch_rows, columns=[
             "Player", "Team", "Opponent", "Venue", "MatchID", "Data_Source", "Season",
             "NPG_Rating_Pre", "Assist_Rating_Pre", "npxg90", "pred_goals_90", "xag90",
-            "pred_ast_90", "weight", "Opp_Factor", "Is_Starter"]
-            + (["pred_goals_90_h", "pred_ast_90_h", "M1_npg", "M1_ast"] if role is not None else [])).to_csv(
-            PREMATCH_LOG, index=False, encoding="utf-8-sig")
+            "pred_ast_90", "weight", "Opp_Factor", "Is_Starter"]).to_csv(PREMATCH_LOG, index=False, encoding="utf-8-sig")
         print(f"Wrote {len(prematch_rows)} pre-match rating rows to {PREMATCH_LOG}")
-    return ratings, mse_npg, mse_ast
+    return ratings, mse_npxg, mse_xag
 
 
-# ---------------------------------------------------------------------------------------------------------------------
-# Step 5: the output table
-# ---------------------------------------------------------------------------------------------------------------------
-def final_ratings_frame(final_ratings, inp: Inputs, playerstats, priors: InitialRatings) -> pd.DataFrame:
-    """Clamp, fall back to starting ratings for players never seen, adjust club changers, apply the conversion rate."""
+def build_output_table(final_ratings, inp: Inputs, playerstats, priors: InitialRatings) -> pd.DataFrame:
+    """Return the output table of current players' NPG/90 and Assists/90.
+
+    Clamps negative ratings, gives players with no match their starting rating, adjusts players who have changed club
+    since their last match, and turns the npxG rating into NPG/90 with the player's shrunk finishing.
+    """
     players_current = inp.players_current
-    # A position-update shift can leave a rating below 0 mid-segment (§249); a forecast rate never is.
+    # A position-update shift can leave a rating below 0 mid-segment; a forecast rate never is.
     neg = [p for p, (g, a) in final_ratings.items() if g < 0 or a < 0]
     if neg:
         print(f"[§249] {len(neg)} final ratings below 0 set to 0: {', '.join(sorted(neg)[:10])}")
         final_ratings = {p: (max(g, 0.0), max(a, 0.0)) for p, (g, a) in final_ratings.items()}
 
-    # ---- new players not seen at all: fall back to their transfers.csv initial rating ----
     initial_ratings_dict = priors.first_season.set_index(["Player", "Season"])[
         ["Initial_NPG_Rating", "Initial_Assist_Rating"]].to_dict("index")
     current_player_names = set(players_current['Player'])
     for player in current_player_names:
         if player not in final_ratings:
-            # a returning/new player may have multiple transfers.csv stints -- use
-            # the most recent Season available for them
             matches = [k for k in initial_ratings_dict if k[0] == player]
             if matches:
                 latest_key = max(matches, key=lambda k: k[1])
                 init = initial_ratings_dict[latest_key]
                 final_ratings[player] = (init["Initial_NPG_Rating"], init["Initial_Assist_Rating"])
 
-    # ---- team-change adjustment for players who've since moved clubs ----
+    # A player whose club has changed since his last match moves with the difference in team attack. The
+    # coefficients (0.031 / 0.026 per unit of attack, plus 0.001 / 0.002) were set when the model was built; their
+    # source isn't recorded and they have never been refitted. A rating the adjustment would push to 0 or below is
+    # halved instead. Don't skip returners with a current-season 'second season' row: that row's prior enters only at
+    # his first match back, so until then his rating is his old one, from his old club.
     team_ratings_now = inp.team_ratings_now
-    for player, (g_rating, a_rating) in list(final_ratings.items()):
+    for player, (npxg_rating, xag_rating) in list(final_ratings.items()):
         if player not in current_player_names:
             continue
         data = playerstats[playerstats['Player'] == player]
@@ -819,24 +690,22 @@ def final_ratings_frame(final_ratings, inp: Inputs, playerstats, priors: Initial
         if curr_team_row.empty:
             continue
         curr_team = curr_team_row['Team'].values[0]
-        is_2025_new = player in priors.initial.loc[priors.initial['Season'] == 2025, 'Player'].values
-        if prev_team != curr_team and not is_2025_new:
+        if prev_team != curr_team:
             prev_team_atk_rating = data.tail(1).Team_Attack_Rating.values[0]
             curr_team_row_rating = team_ratings_now[team_ratings_now['Team'] == curr_team]
             if curr_team_row_rating.empty:
                 continue
             curr_team_atk_rating = curr_team_row_rating['Attack_Rating'].values[0]
-            new_g_rating = g_rating + 0.031 * (curr_team_atk_rating - prev_team_atk_rating) + 0.001
-            new_a_rating = a_rating + 0.026 * (curr_team_atk_rating - prev_team_atk_rating) + 0.002
-            if new_g_rating <= 0:
-                new_g_rating = g_rating / 2
-            if new_a_rating <= 0:
-                new_a_rating = a_rating / 2
-            final_ratings[player] = (new_g_rating, new_a_rating)
+            new_npxg_rating = npxg_rating + 0.031 * (curr_team_atk_rating - prev_team_atk_rating) + 0.001
+            new_xag_rating = xag_rating + 0.026 * (curr_team_atk_rating - prev_team_atk_rating) + 0.002
+            if new_npxg_rating <= 0:
+                new_npxg_rating = npxg_rating / 2
+            if new_xag_rating <= 0:
+                new_xag_rating = xag_rating / 2
+            final_ratings[player] = (new_npxg_rating, new_xag_rating)
 
     filtered_final_ratings = {p: r for p, r in final_ratings.items() if p in current_player_names}
 
-    # ---- shrinkage-corrected conversion rate, replacing Goal_Conversion_Rate ----
     career_totals = playerstats.groupby('Player').agg(
         career_NPG=('Goals', lambda x: x.sum()),
         career_PK=('PK', 'sum'),
@@ -847,7 +716,7 @@ def final_ratings_frame(final_ratings, inp: Inputs, playerstats, priors: Initial
                                    / (career_totals['career_npxG'] + SHRINKAGE_PRIOR))
     conversion_lookup = dict(zip(career_totals['Player'], career_totals['Conversion']))
 
-    # ---- diagnostic: check for missing Team_Attack_Rating in transfers.csv ----
+    # fill_transfer_team_ratings.py fills these.
     missing_atk = inp.transfers[inp.transfers['Team_Attack_Rating'].isna()]
     if len(missing_atk) > 0:
         print(f"\nWARNING: {len(missing_atk)} rows in transfers.csv have a BLANK Team_Attack_Rating:")
@@ -872,6 +741,7 @@ def final_ratings_frame(final_ratings, inp: Inputs, playerstats, priors: Initial
 
 
 def write_ratings(out_df: pd.DataFrame, data: Path = _DATA) -> None:
+    """Write the table to production, or beside the pre-match log when GOAL_MODEL_PREMATCH_LOG is set."""
     if PREMATCH_LOG:
         out_df.to_csv(PREMATCH_LOG + ".ratings.csv", index=False, encoding='utf-8-sig')
         print(f"\nGOAL_MODEL_PREMATCH_LOG set: ratings written to {PREMATCH_LOG}.ratings.csv, "
@@ -882,16 +752,14 @@ def write_ratings(out_df: pd.DataFrame, data: Path = _DATA) -> None:
 
 
 def main() -> None:
-    role, move = load_research_hooks()
     inp = load_inputs()
     playerstats = prepare_player_stats(inp.player_stats, inp.matchlogs)
     concede_lookup = build_concede_lookup(inp.matchlogs)
     priors = build_initial_ratings(inp.transfers, inp.positions, inp.leagues)
-    ctx = LoopContext(priors=priors, single_positions=inp.single_positions.set_index('Pos'),
-                      entrants=entrant_rows(inp.transfers), groups=transfer_groups(inp.transfers),
-                      role=role, move=move)
+    ctx = LoopContext(priors=priors, position_rates=inp.position_rates.set_index('Pos'),
+                      entrants=index_entrants(inp.transfers), listed_groups=build_listed_group_lookup(inp.transfers))
     final_ratings, _, _ = smooth_ratings(playerstats, concede_lookup, ctx)
-    write_ratings(final_ratings_frame(final_ratings, inp, playerstats, priors))
+    write_ratings(build_output_table(final_ratings, inp, playerstats, priors))
 
 
 if __name__ == "__main__":

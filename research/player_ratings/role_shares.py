@@ -1,7 +1,7 @@
 """Role percentages: each player's chance of each line, from their past starts (position plan, step 1).
 
-Not wired into any pipeline stage. Lines match validate_role_move_error.py. Later steps should import this
-so training and forecasts share one calculation. Frozen settings come from validate_role_shares.py.
+Research only: the role factor (§172) and move factors (§173) built on it both failed, and the position-switch
+series is closed. Lines match validate_role_move_error.py. Frozen settings come from validate_role_shares.py.
 """
 
 import numpy as np

@@ -1,10 +1,10 @@
-"""
-FotMob path for new-player priors (CHANGELOG §116): player-season table from the frozen FotMob lists,
-arrival matching, and the prior model with a third (FotMob) path.
+"""The FotMob path for new-player priors: FotMob seasons as a third source for PriorModel.
 
-The §103 model (new_player_priors.PriorModel) has two paths, Understat ("U:" leagues) and manual ("M:").
-This adds "F:" slots: up to three FotMob seasons, their own pooled mean mu_F and club-strength coefficient
-beta_F; d, b, M0 and gamma are shared with the other paths.
+Builds a player-season table from the frozen FotMob league lists (data/raw/fotmob/,
+fpl_model/fetch/fetch_fotmob_leagues.py), matches arrivals to it by name or by
+data/current/lookups/fotmob_id_overrides.csv, and extends new_player_priors.PriorModel with "F:" slots: up to three
+FotMob seasons with their own pooled league mean (mu_F) and club-strength coefficient (beta_F); the other parameters
+are shared (§116). Used by build_new_player_priors.py and the validation scripts; reads only.
 """
 import difflib
 import json
@@ -22,16 +22,20 @@ from fpl_model.player_ratings import new_player_priors as npp  # noqa: E402
 FID_LEAGUE = {fid: name for name, (fid, _) in LEAGUES.items()}
 
 
-def _norm(name):
-    """Name tokens, accents dropped (same rule as build_new_player_priors._norm; kept here to avoid a circular import)."""
+def _normalize_name(name):
+    """Return a name's lower-case tokens with accents dropped.
+
+    The same rule as build_new_player_priors._norm, repeated here because importing it would be circular.
+    """
     t = unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z ]", " ", t).split()
 OVERRIDES = paths.current_file("fotmob_id_overrides.csv", root=npp.DATA)
-MIN_TEAMS = 8          # league-seasons listing fewer clubs are fragments and are dropped
-MIN_LIST_SHARE = 0.5   # an xG (xA) list summing to less than this share of goals (assists) is partial
+MIN_TEAMS = 8          # a league-season listing fewer clubs is a fragment and is dropped (§119)
+MIN_LIST_SHARE = 0.5   # an xG (xA) list summing to less than this share of goals (assists) is partial (§119)
 
 
-def _list(path):
+def _load_stat_list(path):
+    """Return one FotMob stat list as a frame, or None when the file is missing or empty."""
     if not path.exists():
         return None
     d = json.loads(path.read_text(encoding="utf-8"))
@@ -40,12 +44,16 @@ def _list(path):
 
 
 def load_fotmob():
-    """One row per (league, season, FotMob player): minutes, npxG-or-NPG, xA-or-assists, club strength z."""
+    """Return one row per league, season and FotMob player.
+
+    Columns: FM_ID, Name, TeamId, Minutes, Matches, PenGoals, NPG, npxG (NPG where the league-season has no usable xG
+    list), xA (assists where it has no usable xA list), Has_xG, Has_xA, z (club strength), League and Season.
+    """
     out = []
     keys = sorted({tuple(p.stem.split("_")[:2]) for p in LEAGUE_DIR.glob("*_*_*.json")})
     for fid, season in keys:
         fid, season = int(fid), int(season)
-        L = {s: _list(LEAGUE_DIR / f"{fid}_{season}_{s}.json") for s in
+        L = {s: _load_stat_list(LEAGUE_DIR / f"{fid}_{season}_{s}.json") for s in
              ("mins_played", "expected_goals", "expected_assists", "goals", "goal_assist")}
         if L["mins_played"] is None:
             continue
@@ -59,10 +67,10 @@ def load_fotmob():
 
         pen = col("goals", "SubStatValue")
         goals = col("goals")
-        if df["TeamId"].nunique() < MIN_TEAMS:     # a fragment (e.g. Greece 2021 lists two clubs)
+        if df["TeamId"].nunique() < MIN_TEAMS:     # a fragment, such as Greece 2021 with two clubs
             continue
-        # Some xG / xA lists are partial (e.g. Brazil 2020-22: summed xG ~0.1-0.2 of goals); a player missing
-        # from one would get 0. Use such a list only if it sums to at least half the goals (assists) (§119).
+        # Some xG and xA lists are partial (Brazil 2020-22 sums to 0.1-0.2 of goals), and a player missing from one
+        # would get 0. Use a list only if it sums to at least MIN_LIST_SHARE of the goals (assists) (§119).
         has_xg = L["expected_goals"] is not None and \
             L["expected_goals"]["StatValue"].sum() >= MIN_LIST_SHARE * sum(goals.values())
         has_xa = L["expected_assists"] is not None and \
@@ -84,33 +92,49 @@ def load_fotmob():
     return pd.concat(out, ignore_index=True)
 
 
-def match_id(player, pool):
-    """Unique FotMob ID for a transfers.csv name in a league-season pool (rule of name_match_ids)."""
-    tok = set(_norm(player))
+def match_fotmob_id(player, pool):
+    """Return the FotMob ID of the one player in `pool` matching a transfers.csv name, else None.
+
+    The rule of build_new_player_priors.match_ids_by_name.
+    """
+    tok = set(_normalize_name(player))
     names = list(zip(pool["FM_ID"], pool["Name"]))
     hits = {int(i) for i, n in names
-            if tok and (tok <= set(_norm(n)) or (len(set(_norm(n))) >= 2 and set(_norm(n)) <= tok))}
+            if tok and (tok <= set(_normalize_name(n)) or (len(set(_normalize_name(n))) >= 2 and set(_normalize_name(n)) <= tok))}
     if not hits:
-        full = " ".join(_norm(player))
-        hits = {int(i) for i, n in names if difflib.SequenceMatcher(None, full, " ".join(_norm(n))).ratio() >= 0.88}
+        full = " ".join(_normalize_name(player))
+        hits = {int(i) for i, n in names if difflib.SequenceMatcher(None, full, " ".join(_normalize_name(n))).ratio() >= 0.88}
     return hits.pop() if len(hits) == 1 else None
 
 
-def last_season(league, season):
-    """The FotMob season an arrival in PL season S last played: S-1 for European seasons (2025 = 2025/26),
-    S itself for calendar-year leagues, which he leaves part-way through (transfers.csv's Min_Old convention)."""
+def find_last_season(league, season):
+    """Return the FotMob season an arrival in Premier League season S last played.
+
+    S - 1 for leagues on a European calendar (2025 is 2025/26); S itself for calendar-year leagues, which he leaves
+    part-way through, as transfers.csv's Min_Old does.
+    """
     return season if league in CALENDAR_LEAGUES else season - 1
 
 
 def attach_fotmob(arr, slots, fm):
-    """Replace the slots of arrivals found in FotMob with their FotMob seasons (last season and the two before,
-    >= FIRST_SEASON). Override IDs without a row in the last season fall back like an unmatched name."""
+    """Replace the slots of arrivals found in FotMob with their FotMob seasons.
+
+    Up to three seasons from the last one, none before FIRST_SEASON. An override ID with no row in the last season is
+    treated like an unmatched name.
+
+    Args:
+        arr, slots: new_player_priors.attach_priors' output.
+        fm: load_fotmob()'s table.
+
+    Returns:
+        (arr with FM_ID, FM_Seasons, FM_NoXG and Path "fotmob" where matched, a copy of slots).
+    """
     arr = arr.copy()
     slots = {"m": slots["m"].copy(), "z": slots["z"].copy(), "league": slots["league"].copy(),
              "x": {k: v.copy() for k, v in slots["x"].items()}}
     by_id = {k: g for k, g in fm[fm["Minutes"] > 0].groupby("FM_ID")}
     overrides = {}
-    if OVERRIDES.exists():   # hand-found FotMob IDs for names the matcher misses (user-maintained)
+    if OVERRIDES.exists():   # hand-found FotMob IDs for names the matcher misses, maintained by the user
         o = pd.read_csv(OVERRIDES, encoding="utf-8-sig", dtype=str, keep_default_na=False)
         overrides = {(r.Player, int(r.Season)): int(r.FotMob_ID) for r in o.itertuples() if r.FotMob_ID.strip()}
     pools = {k: g for k, g in fm[fm["Minutes"] > 0].groupby(["League", "Season"])}
@@ -118,9 +142,9 @@ def attach_fotmob(arr, slots, fm):
     K = slots["m"].shape[1]
     for i, r in enumerate(arr.itertuples()):
         fid = None
-        last = last_season(r.League, r.Season)
+        last = find_last_season(r.League, r.Season)
         if r.League in LEAGUES and last >= FIRST_SEASON and (r.League, last) in pools:
-            fid = overrides.get((r.Player, r.Season)) or match_id(r.Player, pools[(r.League, last)])
+            fid = overrides.get((r.Player, r.Season)) or match_fotmob_id(r.Player, pools[(r.League, last)])
             if fid is not None and (fid not in by_id or not (by_id[fid]["Season"] == last).any()):
                 if (r.Player, r.Season) in overrides:
                     print(f"[fotmob] override ID {fid} for {r.Player} ({r.Season}) has no {last} row; "
@@ -159,7 +183,10 @@ def attach_fotmob(arr, slots, fm):
 
 
 class FPriorModel(npp.PriorModel):
-    """§103 prior plus the FotMob path: theta = [d, beta_U, b, M0, gamma, mu_U, mu_M, alpha, mu_F, beta_F, u...]."""
+    """PriorModel with the FotMob path.
+
+    theta = [d, beta_U, b, M0, gamma, mu_U, mu_M, alpha, mu_F, beta_F, u...].
+    """
 
     def __init__(self, target, use_strength=True, lam=1.0, use_age=False, use_strength_f=True):
         super().__init__(target, use_strength, lam, use_age)
@@ -173,6 +200,7 @@ class FPriorModel(npp.PriorModel):
 
     @staticmethod
     def predict_with(p, arr, slots, target, pre=None):
+        """Return the prior of every arrival under parameters p, with "F:" slots on their own mean and strength."""
         pre = npp.PriorModel.arrays(arr, target) if pre is None else pre
         lg = slots["league"]
         if "_codes" not in slots:
@@ -194,6 +222,7 @@ class FPriorModel(npp.PriorModel):
                 * np.exp(p.get("alpha", 0.0) * pre["age"]))
 
     def fit(self, arr, slots, tag="all"):
+        """Fit the parameters as PriorModel.fit does, with mu_F and beta_F added; return self."""
         t = self.target
         leagues = sorted({L for L in slots["league"].ravel() if L})
         A = arr[f"{tag}_{t}_A"].to_numpy()
@@ -218,6 +247,7 @@ class FPriorModel(npp.PriorModel):
         return self
 
     def summary(self):
+        """Return PriorModel.summary() with the FotMob path's mean and strength coefficient."""
         out = super().summary()
         p = self.p
         out["f"] = {L: float(np.exp((p["mu_U"] if L.startswith("U:") else p["mu_F"] if L.startswith("F:")
@@ -228,14 +258,14 @@ class FPriorModel(npp.PriorModel):
 
 
 def fit_with_cv(arr, slots, target, use_strength_f=True):
-    """Ridge strength by leave-one-season-out CV inside the training arrivals (as npp.fit_with_cv)."""
+    """Return an FPriorModel fitted with the ridge strength chosen by leave-one-season-out CV, as npp.fit_with_cv."""
     seasons = sorted(arr["Season"].unique())
     best = None
     for lam in npp.LAMBDAS:
         tot = 0.0
         for s in seasons:
-            tr, trs = npp.subset(arr, slots, arr["Season"] != s)
-            te, tes = npp.subset(arr, slots, arr["Season"] == s)
+            tr, trs = npp.select_rows(arr, slots, arr["Season"] != s)
+            te, tes = npp.select_rows(arr, slots, arr["Season"] == s)
             mdl = FPriorModel(target, lam=lam, use_strength_f=use_strength_f).fit(tr, trs)
             tot += npp.sse(mdl.predict(te, tes), te, target).sum()
         if best is None or tot < best[1]:

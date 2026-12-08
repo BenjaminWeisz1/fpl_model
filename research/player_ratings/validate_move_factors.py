@@ -14,8 +14,8 @@ import numpy as np
 import pandas as pd
 
 from fpl_model import paths
-from fpl_model.player_ratings.role_shares import role_table
 from research.player_ratings import validate_role_move_error as vm
+from research.player_ratings.role_shares import role_table
 
 OUT = paths.VALIDATION / "move_factors_20261101"
 BUILD = "fpl_model.player_ratings.build_player_ratings"
@@ -79,6 +79,8 @@ def fit():
 
 
 def run():
+    raise SystemExit("The move-table hook (GOAL_MODEL_MOVE_TABLE) was removed from build_player_ratings.py on 2026-12-08 (it failed). "
+                     "To regenerate these logs, check out commit 50f87f4 and rerun from there.")
     procs = []
     for tag, table in [("final", "move_table.json"), ("ones", "move_table_ones.json")]:
         env = dict(os.environ, PYTHONIOENCODING="utf-8", GOAL_MODEL_PREMATCH_LOG=str(OUT / f"log_{tag}.csv"),

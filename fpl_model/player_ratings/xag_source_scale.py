@@ -1,13 +1,12 @@
-"""
-fbref xAG v Opta xA: per-slot factors that put FPL-era expected assists on the fbref scale (CHANGELOG §242).
+"""Expected-assist factors by match slot, from the 2022-2024 seasons that have both fbref and Opta values.
 
-player_match_stats.csv's xAG is fbref's (2017-2024) then FPL's expected assists (2025+), which are Opta's xA. The two
-models credit different passes: on the 2022-2024 overlap, fbref xAG / Opta xA is about 1.46 for forwards and 0.92 for
-centre-backs. fbref xAG tracked conventional assists in every slot; Opta xA under-states forwards' (§241).
+compute_assist_factors (used by build_player_ratings.py and research/player_ratings/position_rates.py): conventional assists
+per expected assist, by slot, on starts; Opta xA undercounts forwards' assists and overcounts centre-backs' (§243).
+compute_slot_factors (research, and this module's command): fbref xAG / Opta xA by slot, about 1.46 for forwards and 0.92 for
+centre-backs (§242). Opta xA is Sofascore's expectedAssists, which equals FPL's expected assists (ratio 1.00 in every
+slot in 2025-26). Both are computed from the data on each run.
 
-The factor per canonical slot = sum of fbref xAG / sum of Sofascore expected assists (which equal FPL's xA, ratio 1.00
-in every slot in 2025-26) over 2022-2024 starts with both, computed from the data on each run. Only expected-assist
-values are used, never assist outcomes. `overall` is the same ratio over all slots, for rows without a position.
+    python -m fpl_model.player_ratings.xag_source_scale     # print compute_slot_factors
 """
 from pathlib import Path
 
@@ -18,11 +17,11 @@ from fpl_model import paths
 CANON = {"CB": "CB", "LB": "FB", "RB": "FB", "WB": "WB", "DM": "DM", "CM": "CM", "AM": "AM",
          "LM": "WM", "RM": "WM", "LW": "W", "RW": "W", "FW": "FW", "GK": "GK"}
 KEY = ["Season", "Team", "Opponent", "Venue", "Player"]
-OVERLAP = (2022, 2024)
+OVERLAP = (2022, 2024)      # seasons with both fbref xAG and Sofascore expected assists
 
 
-def slot_factors(data_dir):
-    """{canonical slot: fbref xAG / Opta xA on the 2022-2024 overlap}, plus 'overall'. GK is left at 1."""
+def compute_slot_factors(data_dir):
+    """Return {slot: fbref xAG / Opta xA} on the overlap's starts, plus 'overall'; GK is 1."""
     d = Path(data_dir)
     s = pd.read_csv(paths.current_file("player_match_stats.csv", root=d), encoding="utf-8-sig", low_memory=False,
                     usecols=KEY + ["Minutes", "xAG", "Data_Source"])
@@ -44,7 +43,8 @@ def slot_factors(data_dir):
     return {k: float(v) for k, v in out.items()}
 
 
-def _starts_with_sofascore(data_dir, seasons):
+def _load_sofascore_starts(data_dir, seasons):
+    """Return starts in `seasons` with their slot and Sofascore assists and expected assists."""
     d = Path(data_dir)
     s = pd.read_csv(paths.current_file("player_match_stats.csv", root=d), encoding="utf-8-sig", low_memory=False,
                     usecols=KEY + ["Minutes", "xAG", "Data_Source"])
@@ -59,20 +59,25 @@ def _starts_with_sofascore(data_dir, seasons):
     m = m[m["Is_Starter"].astype(str).str.lower().eq("true")]
     m["Slot"] = m["Position_Resolved"].map(CANON)
     m = m[m["Slot"].notna() & m["Slot"].ne("GK")]
-    m["assists"] = m["Sofascore_goalAssist"].fillna(0)   # Sofascore omits zero stats on played rows
+    m["assists"] = m["Sofascore_goalAssist"].fillna(0)   # Sofascore leaves zero counts out on played rows
     return m
 
 
-def assist_factors(data_dir, source):
-    """{slot: conventional assists / expected assists} plus 'overall' (CHANGELOG §243).
-    source 'opta': Sofascore expected assists (= Opta xA = FPL's) on 2022-2024 starts, before the FPL-era test seasons.
-    source 'fbref': fbref xAG on 2017-2024 starts. Assists are Sofascore's conventional assists in both."""
+def compute_assist_factors(data_dir, source):
+    """Return {slot: assists / expected assists} on starts, plus 'overall'; GK is 1 (§243).
+
+    Args:
+        data_dir: The data/current folder.
+        source: 'opta' for Sofascore expected assists (Opta xA, equal to FPL's) on 2022-2024 starts, before the
+            FPL-era seasons the calibration was tested on; 'fbref' for fbref xAG on 2017-2024 starts. Assists are
+            Sofascore's in both.
+    """
     if source == "opta":
-        m = _starts_with_sofascore(data_dir, OVERLAP)
+        m = _load_sofascore_starts(data_dir, OVERLAP)
         m = m[m["Sofascore_expectedAssists"].notna()]
         x = "Sofascore_expectedAssists"
     elif source == "fbref":
-        m = _starts_with_sofascore(data_dir, (2017, 2024))
+        m = _load_sofascore_starts(data_dir, (2017, 2024))
         m = m[m["Data_Source"].eq("fbref")]
         x = "xAG"
     else:
@@ -87,4 +92,4 @@ def assist_factors(data_dir, source):
 if __name__ == "__main__":
     import json
     root = Path(__file__).resolve().parents[2]
-    print(json.dumps({k: round(v, 4) for k, v in slot_factors(root / "data" / "current").items()}, indent=1))
+    print(json.dumps({k: round(v, 4) for k, v in compute_slot_factors(root / "data" / "current").items()}, indent=1))

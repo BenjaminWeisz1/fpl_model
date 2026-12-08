@@ -11,7 +11,7 @@ import pandas as pd
 from sklearn.linear_model import LogisticRegression
 
 from fpl_model import paths
-from fpl_model.player_ratings.role_shares import LINES, load_starts, role_probs
+from research.player_ratings.role_shares import LINES, load_starts, role_probs
 
 OUT = paths.VALIDATION / "cover_return_20261101"
 MIN_STARTS, TRAIN_END = 10, 2021

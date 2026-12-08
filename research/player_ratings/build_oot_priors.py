@@ -7,15 +7,14 @@ Out-of-time arrival priors that match production's prior setup (CHANGELOG §245)
 
 For each arrival season S from 2019 to 2026, every parameter set production uses is fitted on arrivals from seasons
 before S only (cut-off S-1), with the same code, paths, groups, adoption flags and fit logs as
-build_new_player_priors.py (fit / fit_fotmob / fit_refit with write=False, then priors_frame): the §103 base model
+build_new_player_priors.py (fit_base / fit_fotmob / fit_refit with write=False, then build_priors_table): the §103 base model
 (fit log new_player_priors_20261028/baseline_log.csv), the §116 FotMob-path model (prior_k_20261029/log_k16.csv) and the
 §127 refit (prior_refit_beta_20261030/log_beta.csv), the §104 era scales (already past-only) and the §130 tagged
 Championship rows. The season-S rows of the resulting table are kept. Seasons 2017-2018 have no earlier arrivals to fit
 on (2017) or too few: they take production's frozen priors, which are in-sample (disclosed, as §104 did).
 
 Nothing here writes production files: the frozen JSONs are never rewritten (write=False) and the output goes to
---out (default data/validation/position_rates_20261114/phase1/). GOAL_MODEL_POSITION_RATES (Phase 2, §246) selects the
-position-rate table the priors use, through new_player_priors.position_priors.
+--out (default data/validation/position_rates_20261114/phase1/).
 
 Output columns: Player, Season, Initial_NPG_Rating, Initial_Assist_Rating, Adopted, Path, Param_Set, Group, Cutoff.
 """
@@ -37,7 +36,7 @@ DEFAULT_OUT = npp.ROOT / "data" / "validation" / "position_rates_20261114" / "ph
 OOT_SEASONS = range(2019, 2027)
 FROZEN_SEASONS = (2017, 2018)
 
-# ── memoise the slow loaders (pure functions of frozen files) ─────────────────
+# memoise the slow loaders (pure functions of frozen files)
 _memo = {}
 
 
@@ -51,19 +50,19 @@ def _cached(name, fn):
 
 
 npp.load_understat = _cached("understat", npp.load_understat)
-npp.birth_dates = _cached("dob", npp.birth_dates)
+npp.load_birth_dates = _cached("dob", npp.load_birth_dates)
 fp.load_fotmob = _cached("fotmob", fp.load_fotmob)
-bnp.dataset = _cached("dataset", bnp.dataset)
+bnp.load_arrivals = _cached("dataset", bnp.load_arrivals)
 
 
 def fit_all(cutoff):
-    return {"base": bnp.fit(last_season=cutoff, write=False),
+    return {"base": bnp.fit_base(last_season=cutoff, write=False),
             "fotmob": bnp.fit_fotmob(last_season=cutoff, write=False),
             "refit": bnp.fit_refit(last_season=cutoff, write=False)}
 
 
 def param_set(frame, ps):
-    """Which parameter set produced each row (priors_frame's order: base, then FotMob path, then refit groups)."""
+    """Which parameter set produced each row (build_priors_table's order: base, then FotMob path, then refit groups)."""
     out = np.where(frame["Group"].isin(ps["refit"]["adopted_groups"]), "refit_127",
                    np.where((frame["Path"] == "fotmob") & frame["Group"].isin(ps["fotmob"]["adopted_groups"]),
                             "fotmob_116", "base_103"))
@@ -114,7 +113,7 @@ def check(out_dir):
         print(f"[check] {path.name}: max rel diff {worst:.3e}, {len(diffs)} leaves over 1e-6; "
               f"fitted on {ps[k]['fitted_on']} (frozen: {fz['fitted_on']})", flush=True)
         (out_dir / f"check_params_{k}.json").write_text(json.dumps(ps[k], indent=1, ensure_ascii=False), encoding="utf-8")
-    new = bnp.priors_frame(ps["base"], ps["fotmob"], ps["refit"])
+    new = bnp.build_priors_table(ps["base"], ps["fotmob"], ps["refit"])
     cur = pd.read_csv(bnp.OUT, encoding="utf-8-sig")
     m = cur.merge(new, on=["Player", "Season"], how="outer", suffixes=("_cur", "_new"), indicator=True)
     pr = {"rows_current": int(len(cur)), "rows_new": int(len(new)),
@@ -131,7 +130,7 @@ def check(out_dir):
 
 def build(out_dir):
     t0 = time.time()
-    frozen = bnp.priors_frame()
+    frozen = bnp.build_priors_table()
     parts = []
     fz = frozen[frozen["Season"].isin(FROZEN_SEASONS)].copy()
     fz_ps = {"base": json.loads(bnp.PARAMS.read_text(encoding="utf-8")),
@@ -146,7 +145,7 @@ def build(out_dir):
         ps = fit_all(S - 1)
         for k, v in ps.items():
             (pdir / f"S{S}_{k}.json").write_text(json.dumps(v, indent=1, ensure_ascii=False), encoding="utf-8")
-        fr = bnp.priors_frame(ps["base"], ps["fotmob"], ps["refit"])
+        fr = bnp.build_priors_table(ps["base"], ps["fotmob"], ps["refit"])
         fr = fr[fr["Season"] == S].copy()
         fr["Param_Set"] = param_set(fr, ps)
         fr["Cutoff"] = str(S - 1)

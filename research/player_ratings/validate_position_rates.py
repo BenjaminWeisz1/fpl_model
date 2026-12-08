@@ -151,7 +151,7 @@ def calib(log, t, m):
     return round(float((log[a].to_numpy() * w)[m].sum() / pred), 4) if pred > 0 else None
 
 
-# ── Phase 1 (§245): descriptive ───────────────────────────────────────────────
+# Phase 1 (§245): descriptive
 
 def phase1():
     d = OUT / "phase1"
@@ -209,7 +209,7 @@ def phase1():
     print(json.dumps(res, indent=1, ensure_ascii=False))
 
 
-# ── Phase 2 (§246): pre-registered, phase2/protocol.json ─────────────────────
+# Phase 2 (§246): pre-registered, phase2/protocol.json
 
 ARMS = ["slots", "slots3"]
 GROUPS5 = ["CB", "FB", "CM", "AW", "FW"]
@@ -234,7 +234,7 @@ def calib_balance(log, t, m, grp):
 
 def target_consistency(log):
     """The rates' inputs (position_rates.starts_frame) v the log's own targets on the same starts, by season and slot."""
-    from fpl_model.player_ratings import position_rates as pr
+    from research.player_ratings import position_rates as pr
     s = pr.starts_frame()
     lg = log.copy()
     lg["npxG_m"], lg["xAG_m"] = lg["npxg90"] * lg["weight"], lg["xag90"] * lg["weight"]

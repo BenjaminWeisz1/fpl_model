@@ -48,9 +48,17 @@ match history, with:
   as `W,AM,FW` is computed as their weighted average with each listed position
   counting twice the next, 4:2:1) for cross-season comparability,
 - shrinkage-corrected conversion rates so low-minute players don't produce
-  extreme per-90 values,
-- transfer handling via `transfers.csv`,
-- new-player priors from `new_player_priors.csv` for arrivals from other leagues (next section).
+  extreme per-90 values (NPG/90 = npxG rating × (career NPG + 30) / (career npxG + 30)),
+- starting ratings from `transfers.csv` (youth, second-season, missed-season and
+  arrival rows), with returners' new-league priors blended in at their first match back,
+- new-player priors from `new_player_priors.csv` for arrivals from other leagues (next section),
+- player red-card factors from `red_card_player_factors.csv`, which turn npxG and xAG
+  in matches with a red card into their 11 v 11 equivalent,
+- expected assists calibrated to real assists for forwards and centre-backs in the
+  FPL era (Opta xA under-states forwards' assists and over-states centre-backs'), with
+  factors computed each run from the 2022–2024 overlap (`xag_source_scale.py`),
+- a position update for entrants: during a player's first two seasons, the position
+  part of the starting rating moves towards the rates of the slots he has actually played.
 
 ### new_player_priors.py, build_new_player_priors.py
 
@@ -59,11 +67,13 @@ Serie A, Ligue 1 and the RFPL use their last three seasons from the frozen
 Understat league files (`fpl_model/fetch/fetch_understat_leagues.py`), recency-weighted;
 all others use their manual `transfers.csv` values. A fitted league factor (partially
 pooled), position-prior shrinkage and new-team factor turn them into a per-90 prior;
-FPL-era xAG priors are scaled by 0.921 (FPL expected assists run below fbref xAG).
+FPL-era xAG priors are scaled by the ratio of FPL-era to 2017–2024 PL xAG per 90, computed
+each run (currently 0.921: FPL expected assists run below fbref xAG).
 The parameters are frozen in `new_player_prior_params.json` (`--fit` refits them; that
 needs a new pre-registration). The builder runs as a part-1 stage before the ratings
 and writes `data/current/state/new_player_priors.csv`; only rows marked `Adopted` (league
-groups that passed the out-of-time test) are used.
+groups that passed the out-of-time test) are used. On this Understat path only Ligue 1
+passed; RFPL arrivals keep their manual `transfers.csv` values.
 
 Championship arrivals found in the frozen FotMob league lists (`data/raw/fotmob/`,
 `fpl_model/fetch/fetch_fotmob_leagues.py`) use the FotMob-path model in `fotmob_priors.py` instead: up to three
@@ -78,7 +88,10 @@ Loop settings (each an environment setting in `fpl_model/config.py`):
   `build_simulation_features.py` (`GOAL_MODEL_OPP_BETA_NPG` / `_AST`);
 - learning-rate floors: 0.035 for npxG (`GOAL_MODEL_ALPHA_NPG`; `=0.025` reverts), 0.018 for centre-backs' npxG by
   match position (`GOAL_MODEL_ALPHA_NPG_CB`; `=0.035` reverts) and 0.025 for xAG (`GOAL_MODEL_ALPHA`). A separate
-  floor for each position was tested and failed.
+  floor for each position was tested and failed;
+- the forward/centre-back xAG calibration (`GOAL_MODEL_XAG_CALIBRATION=fw_cb`; `=off` reverts) and the entrant
+  position update (`GOAL_MODEL_POS_UPDATE`, strength 0.4 for npxG and 0.35 for xAG; `=0` reverts), both adopted by
+  user decision and due a season-end re-check.
 
 Set pieces are about a fifth of npxG and xA; there is no set-piece taker model yet.
 
@@ -96,10 +109,20 @@ share).
 
 Output: `data/current/state/player_goal_assist_ratings.csv`.
 
+### red_card_player_factors.py
+
+For every player-match in a match with a red card, the factor that turns his npxG and
+xAG into their 11 v 11 equivalent, using the team red-card factors in force at each
+shot's minute (Understat shots to 2025, FotMob from 2026; FotMob records no assister,
+so from 2026 xAG takes the factor averaged over his minutes on the pitch). Writes
+`data/current/state/red_card_player_factors.csv`, which `build_player_ratings.py`
+applies at load; the match data files are unchanged.
+
 ### fill_transfer_team_ratings.py
 
-Fills the team attack rating for new rows in `transfers.csv` (new-to-league
-arrivals) from the preseason or current team ratings.
+Manual helper, not a stage. Fills blank team attack ratings for new rows in
+`transfers.csv` (new-to-league arrivals) from the preseason or current team ratings;
+filled cells are left alone.
 
 ### export_player_ratings.py
 
@@ -114,7 +137,9 @@ export fails loudly if either input artifact is missing.
 
 ## Pipeline position
 
-`build_player_ratings.py` runs as a stage of `run_post_gameweek.py`
-and runs manually; `export_player_ratings.py` runs automatically as the
-"Player ratings export" stage, consuming whatever artifacts the manual runs
-produced.
+All four production scripts are part-1 stages of `run_post_gameweek.py`, in this order,
+after the team ratings update: `build_new_player_priors.py` → `red_card_player_factors.py`
+→ `build_player_ratings.py` → (defcon predictions) → `export_player_ratings.py`. The
+export needs both `player_goal_assist_ratings.csv` and the defcon model's
+`defcon_average_probabilities.csv`, so it runs after the defcon stage.
+`build_player_match_stats.py` and `fill_transfer_team_ratings.py` are not stages.

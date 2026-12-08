@@ -14,7 +14,7 @@ import numpy as np
 import pandas as pd
 
 from fpl_model import paths
-from fpl_model.player_ratings.role_shares import LINE_RATES_FILE, LINES, role_table
+from research.player_ratings.role_shares import LINE_RATES_FILE, LINES, role_table
 
 OUT = paths.VALIDATION / "role_factors_20261101"
 BUILD = "fpl_model.player_ratings.build_player_ratings"
@@ -43,6 +43,8 @@ def rates():
 
 
 def run(tag, ks):
+    raise SystemExit("The role-factor hook (GOAL_MODEL_ROLE_K_*) was removed from build_player_ratings.py on 2026-12-08 (it failed). "
+                     "To regenerate these logs, check out commit 50f87f4 and rerun from there.")
     env = dict(os.environ, PYTHONIOENCODING="utf-8", GOAL_MODEL_PREMATCH_LOG=str(OUT / f"log_{tag}.csv"), **ks)
     return subprocess.Popen([sys.executable, "-u", "-X", "utf8", "-m", BUILD], env=env,
                             stdout=open(OUT / f"run_{tag}.log", "w", encoding="utf-8"), stderr=subprocess.STDOUT)

@@ -15,7 +15,7 @@ import pandas as pd
 from fpl_model import paths
 from fpl_model.player_ratings import fotmob_priors as fp  # noqa: E402
 from fpl_model.player_ratings import new_player_priors as npp  # noqa: E402
-from fpl_model.player_ratings.build_new_player_priors import PARAMS, PARAMS_FOTMOB, era_scales  # noqa: E402
+from fpl_model.player_ratings.build_new_player_priors import PARAMS, PARAMS_FOTMOB, compute_era_scales  # noqa: E402
 
 LEAGUES = {"Championship"}
 
@@ -36,7 +36,7 @@ def build():
     pf = json.loads(PARAMS_FOTMOB.read_text(encoding="utf-8"))
     farr, fslots = fp.attach_fotmob(arr, slots, fp.load_fotmob())
     use_f = (farr["Path"] == "fotmob").to_numpy()
-    scales = era_scales(sorted(arr["Season"].unique()))
+    scales = compute_era_scales(sorted(arr["Season"].unique()))
     out = arr[["Player", "Season", "League"]].copy()
     out["Path"] = np.where(use_f, "fotmob", "manual")
     for t, col in [("npxG", "Initial_NPG_Rating"), ("xAG", "Initial_Assist_Rating")]:

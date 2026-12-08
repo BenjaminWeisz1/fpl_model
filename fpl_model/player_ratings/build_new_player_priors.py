@@ -1,25 +1,17 @@
-"""
-Writes data/current/state/new_player_priors.csv: goal/assist priors for players new to the PL (CHANGELOG §103).
+"""Goal and assist priors for players new to the Premier League.
 
-    python -m fpl_model.player_ratings.build_new_player_priors          # apply the frozen parameters (production)
-    python -m fpl_model.player_ratings.build_new_player_priors --fit    # refit and freeze the parameters (one-off; needs a new
-                                               # pre-registration, as the frozen bonus constants do)
-    python -m fpl_model.player_ratings.build_new_player_priors --fit-fotmob   # refit and freeze the FotMob-path model (§116; same caveat)
+Writes data/current/state/new_player_priors.csv from transfers.csv's arrivals and the frozen parameters in
+new_player_prior_params*.json. Part-1 stage, before build_player_ratings.py, which uses only rows marked Adopted.
+An arrival from La Liga, the Bundesliga, Serie A, Ligue 1 or the RFPL takes his last three seasons from the frozen
+Understat league files, matched by the crosswalk or a unique name; any other uses his manual transfers.csv values.
+Championship arrivals, and by user decision La Liga, Bundesliga and Serie A arrivals, use the refit model on FotMob
+seasons where FotMob lists them (fotmob_priors.py). The priors already include the new team's attack factor, so
+build_player_ratings.py must not apply its own. Refitting needs a new pre-registration.
 
-Rows: every `transfers.csv` row with blank Notes, a non-PL League, a non-GK position and Season >= 2017.
-An arrival from La Liga, Bundesliga, Serie A, Ligue 1 or the RFPL is automated: his last three seasons come
-from the frozen Understat league files by Understat ID (the crosswalk, else a unique name match in his
-League's previous season). Every other arrival uses his manual Min_Old / npxG_Old / xAG_Old with the fitted
-league factor. `Adopted` marks the league groups that passed the §103 test; build_player_ratings.py uses
-only those rows.
-
-FotMob path (CHANGELOG §116): an arrival in a group adopted there (the Championship) whom FotMob's frozen league
-lists (`data/raw/fotmob/`, `fpl_model/fetch/fetch_fotmob_leagues.py`) match by name in his League's previous season
-takes the FotMob-path model instead (`new_player_prior_params_fotmob.json`): up to three FotMob seasons in any of
-22 leagues.
-
-The ratings include the fitted new-team adjustment (Team_Attack_Rating / 1.32023)^gamma, so
-build_player_ratings.py must not apply its own weight_team factor to them again.
+    python -m fpl_model.player_ratings.build_new_player_priors                 # write the priors (production)
+    python -m fpl_model.player_ratings.build_new_player_priors --fit           # refit and freeze the base model
+    python -m fpl_model.player_ratings.build_new_player_priors --fit-fotmob    # refit and freeze the FotMob path
+    python -m fpl_model.player_ratings.build_new_player_priors --fit-refit     # refit and freeze the refit model
 """
 import difflib
 import json
@@ -37,66 +29,77 @@ from fpl_model.player_ratings import new_player_priors as npp  # noqa: E402
 
 PARAMS = Path(__file__).resolve().parent / "new_player_prior_params.json"
 OUT = paths.current_file("new_player_priors.csv", root=npp.DATA)
+# The pre-match logs each model was fitted on, and the test results that decided the adopted groups.
 FIT_LOG = npp.ROOT / "data" / "validation" / "new_player_priors_20261028" / "baseline_log.csv"
-FIT_LAST_SEASON = 2025
+FIT_LAST_SEASON = 2025              # last arrival season the frozen parameters were fitted on
 PARAMS_FOTMOB = Path(__file__).resolve().parent / "new_player_prior_params_fotmob.json"
-# §116 was tested on the post-§112 loop scale; its fit uses that log
+# The FotMob path was tested on the loop with K = 16 (§112, §116), so its fit uses that log.
 FIT_LOG_FOTMOB = npp.ROOT / "data" / "validation" / "prior_k_20261029" / "log_k16.csv"
 FOTMOB_RESULTS = npp.ROOT / "data" / "validation" / "fotmob_priors_20261029" / "results.json"
 
 
-def _norm(name):
+def _normalize_name(name):
+    """Return a name's lower-case tokens with accents dropped."""
     s = unicodedata.normalize("NFKD", str(name)).encode("ascii", "ignore").decode().lower()
     return re.sub(r"[^a-z ]", " ", s).split()
 
 
-def name_match_ids(arr, uplayers, ids):
-    """Understat IDs for arrivals missing from the crosswalk: a unique name match among the players of
-    his League's Understat file in the season before arrival (all name tokens contained)."""
+def match_ids_by_name(arr, uplayers, ids):
+    """Return Understat IDs for arrivals missing from the crosswalk.
+
+    An arrival matches when exactly one player in his league's Understat file for the season before arrival does:
+    every name token contained either way (at least two on the shorter side), else a close spelling (difflib ratio
+    >= 0.88, e.g. Emmanuel and Emanuel).
+
+    Returns:
+        {player: Understat ID}.
+    """
     found = {}
     for r in arr.itertuples():
         if r.Player in ids or r.League not in npp.UNDERSTAT_LEAGUE:
             continue
         pool = uplayers[(uplayers["ULeague"] == npp.UNDERSTAT_LEAGUE[r.League]) & (uplayers["Season"] == r.Season - 1)]
-        tok = set(_norm(r.Player))
+        tok = set(_normalize_name(r.Player))
         names = list(zip(pool["Understat_ID"], pool["Name"]))
-        # 1) every name token contained either way (min. two tokens on the shorter side);
-        # 2) else a close spelling (difflib ratio >= 0.88), e.g. Emmanuel / Emanuel. Unique hits only.
         hits = {int(u) for u, n in names
-                if tok and (tok <= set(_norm(n)) or (len(set(_norm(n))) >= 2 and set(_norm(n)) <= tok))}
+                if tok and (tok <= set(_normalize_name(n)) or (len(set(_normalize_name(n))) >= 2 and set(_normalize_name(n)) <= tok))}
         if not hits:
-            full = " ".join(_norm(r.Player))
+            full = " ".join(_normalize_name(r.Player))
             hits = {int(u) for u, n in names
-                    if difflib.SequenceMatcher(None, full, " ".join(_norm(n))).ratio() >= 0.88}
+                    if difflib.SequenceMatcher(None, full, " ".join(_normalize_name(n))).ratio() >= 0.88}
         if len(hits) == 1:
             found[r.Player] = hits.pop()
     return found
 
 
-def dataset(with_outcomes, log_path=None):
+def load_arrivals(with_outcomes, log_path=None):
+    """Return (arrivals, slots), with first-season outcomes from a pre-match log when with_outcomes is set."""
     uplayers, _ = npp.load_understat()
-    arr = npp.in_scope_transfers()
+    arr = npp.select_arrivals()
     if with_outcomes:
         pms = pd.read_csv(paths.current_file("player_match_stats.csv", root=npp.DATA), encoding="utf-8-sig", low_memory=False)
         log = pd.read_csv(log_path or FIT_LOG, encoding="utf-8-sig")
         arr = npp.attach_outcomes(arr, pms, log)
-    ids = npp.understat_ids()
-    matched = name_match_ids(arr, uplayers, ids)
+    ids = npp.load_understat_ids()
+    matched = match_ids_by_name(arr, uplayers, ids)
     arr, slots = npp.attach_priors(arr, uplayers, {**ids, **matched})
     arr["ID_Source"] = np.where(arr["Player"].isin(matched), "name match",
                                 np.where(arr["Understat_ID"].notna(), "crosswalk", ""))
-    arr = npp.attach_age(arr, npp.birth_dates())
+    arr = npp.attach_age(arr, npp.load_birth_dates())
     return arr, slots
 
 
-def fit(last_season=FIT_LAST_SEASON, write=True):
-    """Fit the §103 model on arrivals 2017-last_season. write=False returns the parameters without freezing them
-    (build_oot_priors.py fits season by season this way)."""
-    arr, slots = dataset(with_outcomes=True)
+def fit_base(last_season=FIT_LAST_SEASON, write=True):
+    """Fit the base model (§103) on arrivals from 2017 to last_season and return its parameters.
+
+    write=True freezes them in PARAMS; research/player_ratings/build_oot_priors.py fits season by season with
+    write=False.
+    """
+    arr, slots = load_arrivals(with_outcomes=True)
     keep = (arr["New"] & (arr["all_npxG_N"] > 0) & (arr["Season"] <= last_season)).to_numpy()
-    arr, slots = npp.subset(arr, slots, keep)
+    arr, slots = npp.select_rows(arr, slots, keep)
     decision = json.loads((FIT_LOG.parent / "test_results.json").read_text(encoding="utf-8"))
-    # pre-registered: age only if the age arm improved the pooled MSE for both targets
+    # Pre-registered: age enters only if it improved the pooled squared error for both targets.
     use_age = all(decision["age_effect"][t]["change"] < 0 for t in npp.TARGETS)
     era = json.loads((FIT_LOG.parent / "era_results.json").read_text(encoding="utf-8"))
     out = {"fitted_on": f"arrivals 2017-{last_season} ({len(arr)})", "use_age": use_age,
@@ -114,10 +117,13 @@ def fit(last_season=FIT_LAST_SEASON, write=True):
 
 
 def fit_fotmob(last_season=FIT_LAST_SEASON, write=True):
-    """Freeze the §116 FotMob-path model, fitted on arrivals 2017-last_season (every path)."""
-    arr, slots = dataset(with_outcomes=True, log_path=FIT_LOG_FOTMOB)
+    """Fit the FotMob-path model (§116) on arrivals from 2017 to last_season, every path, and return it.
+
+    write=True freezes the parameters in PARAMS_FOTMOB.
+    """
+    arr, slots = load_arrivals(with_outcomes=True, log_path=FIT_LOG_FOTMOB)
     keep = (arr["New"] & (arr["all_npxG_N"] > 0) & (arr["Season"] <= last_season)).to_numpy()
-    arr, slots = npp.subset(arr, slots, keep)
+    arr, slots = npp.select_rows(arr, slots, keep)
     arr, slots = fp.attach_fotmob(arr, slots, fp.load_fotmob())
     decision = json.loads(FOTMOB_RESULTS.read_text(encoding="utf-8"))["decision"]
     base = json.loads(PARAMS.read_text(encoding="utf-8"))
@@ -139,15 +145,20 @@ def fit_fotmob(last_season=FIT_LAST_SEASON, write=True):
 PARAMS_REFIT = Path(__file__).resolve().parent / "new_player_prior_params_refit.json"
 FIT_LOG_REFIT = npp.ROOT / "data" / "validation" / "prior_refit_beta_20261030" / "log_beta.csv"
 REFIT_RESULTS = npp.ROOT / "data" / "validation" / "prior_refit_beta_20261030" / "results.json"
-# Groups adopted by user decision against the §119 rule (§139: top3 failed only on a +0.1% xAG MSE, noise)
+# Groups adopted by user decision against the test's rule: La Liga, the Bundesliga and Serie A failed only on a
+# +0.1% xAG squared error, judged noise (§139).
 USER_ADOPTED_REFIT = {"top3"}
 
 
 def fit_refit(last_season=FIT_LAST_SEASON, write=True):
-    """Freeze the §127 arm-A model (§116 structure refit on the β-dampened loop), arrivals 2017-last_season."""
-    arr, slots = dataset(with_outcomes=True, log_path=FIT_LOG_REFIT)
+    """Fit the refit model (§127) on arrivals from 2017 to last_season and return it.
+
+    The FotMob-path structure refit on the loop with the dampened opponent factor (§123). write=True freezes the
+    parameters in PARAMS_REFIT.
+    """
+    arr, slots = load_arrivals(with_outcomes=True, log_path=FIT_LOG_REFIT)
     keep = (arr["New"] & (arr["all_npxG_N"] > 0) & (arr["Season"] <= last_season)).to_numpy()
-    arr, slots = npp.subset(arr, slots, keep)
+    arr, slots = npp.select_rows(arr, slots, keep)
     arr, slots = fp.attach_fotmob(arr, slots, fp.load_fotmob())
     decision = json.loads(REFIT_RESULTS.read_text(encoding="utf-8"))["decision"]
     base = json.loads(PARAMS.read_text(encoding="utf-8"))
@@ -165,9 +176,15 @@ def fit_refit(last_season=FIT_LAST_SEASON, write=True):
     return out
 
 
-def era_scales(seasons):
-    """FPL-era scale per season (CHANGELOG §104): PL per-90 in the FPL-era seasons before S (S itself for
-    2025, the first) / PL per-90 in 2017-2024, minutes-weighted over every row with minutes > 0."""
+def compute_era_scales(seasons):
+    """Return each season's FPL-era scale for npxG and xAG (§104).
+
+    The scale is the Premier League's per-90 rate in the FPL-era seasons before S (2025 itself for 2025, the first)
+    divided by its 2017-2024 rate, minutes-weighted over rows with minutes. Seasons before 2025 get 1.
+
+    Returns:
+        {season: {'npxG': scale, 'xAG': scale}}.
+    """
     p = pd.read_csv(paths.current_file("player_match_stats.csv", root=npp.DATA), encoding="utf-8-sig", low_memory=False)
     p = p[p["Minutes"] > 0]
     old = p[p["Season"] <= 2024]
@@ -182,9 +199,12 @@ def era_scales(seasons):
     return out
 
 
-def tagged_championship(params, scales, pf=None):
-    """§130: Championship arrivals with a tag in Notes (mid-season, two leagues, ...) get the same fitted prior as a
-    blank-Notes arrival: the FotMob path if FotMob matches them, else the §103 manual path."""
+def build_tagged_championship_priors(params, scales, pf=None):
+    """Return priors for Championship arrivals with a tag in Notes, such as mid-season or two leagues (§130).
+
+    They get the same fitted prior as an untagged arrival: the FotMob path when FotMob matches them, else the manual
+    path.
+    """
     t = pd.read_csv(paths.current_file("transfers.csv", root=npp.DATA), encoding="utf-8-sig")
     for c in ["Min_Old", "npxG_Old", "xAG_Old", "NPG_Old", "Assists_Old", "Team_Attack_Rating"]:
         t[c] = pd.to_numeric(t[c], errors="coerce")
@@ -193,7 +213,7 @@ def tagged_championship(params, scales, pf=None):
     uplayers, _ = npp.load_understat()
     arr, slots = npp.attach_priors(arr, uplayers, {})
     arr["Age"] = 0.0
-    sc = era_scales(sorted(set(arr["Season"]) | set(scales)))
+    sc = compute_era_scales(sorted(set(arr["Season"]) | set(scales)))
     out = arr[["Player", "Season", "Pos", "League", "Group", "Path", "Team_Attack_Rating"]].copy()
     use_f = np.zeros(len(arr), bool)
     if pf is None and PARAMS_FOTMOB.exists():
@@ -218,9 +238,10 @@ def tagged_championship(params, scales, pf=None):
     return out
 
 
-def build():
+def write_priors():
+    """Write new_player_priors.csv from the frozen parameters."""
     params = json.loads(PARAMS.read_text(encoding="utf-8"))
-    out = priors_frame()
+    out = build_priors_table()
     out.to_csv(OUT, index=False, encoding="utf-8-sig")
     cur = out[out["Season"] == out["Season"].max()]
     print(f"Wrote {len(out)} priors to {OUT.name}; adopted groups {params['adopted_groups']}")
@@ -228,17 +249,22 @@ def build():
           f"automated from Understat ({(cur['ID_Source'] == 'name match').sum()} by name match)")
 
 
-def priors_frame(params=None, pf=None, pr=None):
-    """The priors table build() writes. params / pf / pr are the §103, §116 and §127 parameter sets; None reads the
-    frozen JSONs. build_oot_priors.py passes its
-    season-by-season fits instead."""
+def build_priors_table(params=None, pf=None, pr=None):
+    """Return the priors table write_priors() writes.
+
+    Args:
+        params: Base-model parameters (§103); None reads PARAMS.
+        pf: FotMob-path parameters (§116); None reads PARAMS_FOTMOB.
+        pr: Refit-model parameters (§127); None reads PARAMS_REFIT. build_oot_priors.py passes season-by-season
+            fits for all three.
+    """
     params = json.loads(PARAMS.read_text(encoding="utf-8")) if params is None else params
     if pf is None and PARAMS_FOTMOB.exists():
         pf = json.loads(PARAMS_FOTMOB.read_text(encoding="utf-8"))
     if pr is None and PARAMS_REFIT.exists():
         pr = json.loads(PARAMS_REFIT.read_text(encoding="utf-8"))
-    arr, slots = dataset(with_outcomes=False)
-    scales = era_scales(sorted(arr["Season"].unique()))
+    arr, slots = load_arrivals(with_outcomes=False)
+    scales = compute_era_scales(sorted(arr["Season"].unique()))
     out = arr[["Player", "Season", "Pos", "League", "Group", "Path", "Understat_ID", "ID_Source", "Age",
                "Team_Attack_Rating"]].copy()
     for t, col in [("npxG", "Initial_NPG_Rating"), ("xAG", "Initial_Assist_Rating")]:
@@ -276,7 +302,7 @@ def priors_frame(params=None, pf=None, pr=None):
     out = out[["Player", "Season", "Initial_NPG_Rating", "Initial_Assist_Rating", "Adopted", "Group", "Path",
                "League", "Pos", "Understat_ID", "ID_Source", "Understat_Seasons", "Prior_Minutes_Used", "Age",
                "Team_Attack_Rating"]]
-    tg = tagged_championship(params, scales, pf)
+    tg = build_tagged_championship_priors(params, scales, pf)
     out = pd.concat([out, tg[out.columns]], ignore_index=True)
     assert not out.duplicated(["Player", "Season"]).any()
     print(f"[§130] {len(tg)} tagged Championship arrivals (mid-season / two leagues) get the fitted prior")
@@ -292,6 +318,6 @@ if __name__ == "__main__":
     elif "--fit-fotmob" in sys.argv:
         fit_fotmob()
     elif "--fit" in sys.argv:
-        fit()
+        fit_base()
     else:
-        build()
+        write_priors()

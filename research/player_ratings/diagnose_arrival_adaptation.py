@@ -4,7 +4,7 @@ First-season adaptation check for new arrivals (CHANGELOG §231 part 2; diagnost
     python -m research.player_ratings.diagnose_arrival_adaptation <pre-match log> <out.json>
 
 Arrivals: blank-Notes non-PL outfield rows of transfers.csv in their first PL season (as the prior dataset,
-`new_player_priors.in_scope_transfers` / `attach_outcomes`). Controls: players with an earlier PL season.
+`new_player_priors.select_arrivals` / `attach_outcomes`). Controls: players with an earlier PL season.
 Per log row: actual = npxg90 x weight, forecast = pred_goals_90 x weight (xAG: xag90, pred_ast_90).
 Match number = order within (Player, Season) in the log (the loop's order).
 dip = (arrivals' ratio 1-10 / arrivals' 20+) / (controls' ratio 1-10 / controls' 20+), ratio = sum actual / sum
@@ -35,7 +35,7 @@ def load(log_path):
     pms = pms[pms["Minutes"] > 0].copy()
     pms["Season"] = np.where(pms["Data_Source"] == "fbref", 2017 + pms["MatchID"] // 380, pms["Season"])
     first_pl = pms.groupby("Player")["Season"].min()
-    arr = npp.in_scope_transfers()
+    arr = npp.select_arrivals()
     arr = arr[arr["Player"].map(first_pl) == arr["Season"]]
     akeys = set(zip(arr["Player"], arr["Season"]))
     log["first_pl"] = log["Player"].map(first_pl)

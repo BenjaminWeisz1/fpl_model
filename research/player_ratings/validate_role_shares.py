@@ -11,7 +11,7 @@ import pandas as pd
 from scipy.optimize import minimize_scalar
 
 from fpl_model import paths
-from fpl_model.player_ratings.role_shares import LINES, load_starts, shares, weighted_counts
+from research.player_ratings.role_shares import LINES, load_starts, shares, weighted_counts
 
 OUT = paths.VALIDATION / "role_shares_20261101"
 HALF_LIVES = [2, 3, 4, 5, 6, 8, 10, 13]

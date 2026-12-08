@@ -31,7 +31,7 @@ def dataset():
           f"earlier PL spell: {int((arr['First_PL_Season'] < arr['Season']).sum())}; "
           f"never played: {int(arr['First_PL_Season'].isna().sum())}; "
           f"first PL season later than the row: {int((arr['First_PL_Season'] > arr['Season']).sum())}")
-    arr, slots = npp.subset(arr, slots, keep)
+    arr, slots = npp.select_rows(arr, slots, keep)
     assert arr["inc_npxG"].notna().all() and arr["inc_xAG"].notna().all(), "arrival without a logged prior"
     return arr, slots
 
@@ -92,8 +92,8 @@ def oot_predictions(arr, slots, use_strength=True, n_seasons=None, use_age=False
     for S in TEST_SEASONS:
         tr_mask = (arr["Season"] < S).to_numpy()
         te_mask = (arr["Season"] == S).to_numpy()
-        tr, trs = npp.subset(arr, slots, tr_mask)
-        te, tes = npp.subset(arr, slots, te_mask)
+        tr, trs = npp.select_rows(arr, slots, tr_mask)
+        te, tes = npp.select_rows(arr, slots, te_mask)
         if n_seasons is not None:
             for d in (trs, tes):
                 d["m"][:, n_seasons:] = 0

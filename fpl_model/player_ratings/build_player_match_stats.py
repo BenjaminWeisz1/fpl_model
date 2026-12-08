@@ -1,38 +1,14 @@
-"""
-Merges all_player_stats.csv (fbref, 2017-2024) and player_stats_2025_with_npg.csv
-(FPL-API, 2025/26+) into player_match_stats.csv -- one unified schema, with
-genuine NULLs (not guessed values) wherever a source doesn't provide a given
-stat, and a Data_Source column so downstream models (e.g. the defcon model)
-can use source as an explicit feature rather than the two eras being silently
-indistinguishable.
+"""One-off build of player_match_stats.csv from the fbref (2017-2024) and FPL-API (2025) raw files.
 
-Column mapping:
-  - Shared concepts get ONE unified name (e.g. fbref's "Min" and FPL's
-    "minutes" both become "Minutes").
-  - fbref-only concepts (shots, fouls, crosses, offside, individual
-    clearances/blocks/interceptions, Team_Attack_Rating, Moved_Club) are
-    NULL for FPL-API rows.
-  - FPL-only concepts (bonus, BPS, clean sheets, saves, defensive_contribution,
-    penalties missed/saved) are NULL for fbref rows.
-  - Position is NULL for FPL-API rows -- that source has no detailed tactical
-    position data at all (confirmed when building player_matchlogs.csv
-    earlier in this project).
-  - NPG is computed consistently as Goals-PK for BOTH sources (not taken
-    directly from FPL's own non_penalty_goals column), so the derivation
-    method doesn't silently differ by era.
-  - CBI (Clearances+Blocks+Interceptions) is computed for both sources too --
-    summed from the three separate fbref columns, taken directly from FPL's
-    native combined column -- since this is what the defcon model actually
-    trains on. CAVEAT (measured 2026-09): the two sources' CBI values are
-    NOT on the same scale for the same players -- FPL's mid/fwd CBI runs
-    ~26% below fbref's (defender CBI is continuous across the switch), and
-    FPL recoveries run 14-24% below fbref's for everyone; tackles match.
-    This file deliberately keeps the RAW native values (the BPS baseline
-    models FPL's actual bonus scoring from FPL-native counts); the defcon
-    model reconciles the scales at load time (see _FPL_STAT_SCALE in
-    fpl_model/defcon/predict.py).
+Already run; never rerun it. It refuses while data/current/sourced/player_match_stats.csv exists, because a rebuild
+would delete every row fetched since and every repair made in place; don't delete the file to get past that.
+Reads data/raw/all_player_stats.csv and data/raw/player_stats_2025_with_npg.csv. Data_Source marks each row's origin;
+a column one source lacks is left blank for the other, never guessed. NPG is Goals - PK for both sources. CBI is the
+sum of fbref's clearances, blocks and interceptions and FPL's own combined column; the two are not on one scale (FPL's
+midfield and forward CBI runs about 26% below fbref's, its recoveries 14-24% below), and the raw values are kept on
+purpose: the defcon model reconciles them at load (_FPL_STAT_SCALE in fpl_model/defcon/predict.py).
 
-One-off, already run: refuses to run while player_match_stats.csv exists. Don't delete it to get past that.
+    python -m fpl_model.player_ratings.build_player_match_stats
 """
 
 import pandas as pd
@@ -45,22 +21,22 @@ OUT_FILE = paths.current_file("player_match_stats.csv", root=paths.CURRENT)
 
 
 def main():
-    # This rebuild knows only the frozen raw files: it would delete every row fetched since, the penalty
-    # reconciliation, and the repairs made in place (§182, §189).
+    # Never overwrite the live file: this rebuild knows only the frozen raw files and would delete every row fetched
+    # since, the penalty reconciliation and the repairs made in place (§182, §189).
     if OUT_FILE.exists():
         raise SystemExit(f"{OUT_FILE} exists and this script would overwrite it, losing the current season. "
                          f"Nothing was written. To rebuild on purpose, move the file out first.")
     old = pd.read_csv(OLD_FILE)
     new = pd.read_csv(NEW_FILE, encoding="utf-8-sig")
     new = new.loc[:, ~new.columns.str.startswith("Unnamed")]
-    # Never count a row twice: six exact duplicate Kroupi rows were found in player_match_stats.csv (CHANGELOG §129;
-    # not from this raw file, which has none). Guard only.
+    # Never count a row twice. Six exact duplicate rows once reached player_match_stats.csv from elsewhere; this raw
+    # file has none, so the check is a guard (§129).
     n_dup = int(new.duplicated().sum())
     if n_dup:
         print(f"Dropping {n_dup} exact duplicate rows from {NEW_FILE.name}")
         new = new.drop_duplicates()
 
-    # ---- fbref portion ----
+    # fbref rows
     old_out = pd.DataFrame({
         "MatchID": old["MatchID"],
         "Player": old["Player"],
@@ -96,7 +72,7 @@ def main():
     })
     old_out["NPG"] = old_out["Goals"] - old_out["PK"]
 
-    # ---- FPL-API portion ----
+    # FPL-API rows, with MatchIDs continuing after fbref's
     MATCHID_OFFSET = old["MatchID"].max() + 1
     new_out = pd.DataFrame({
         "MatchID": MATCHID_OFFSET + new["round"],
@@ -104,13 +80,13 @@ def main():
         "Team": new["Team"],
         "Opponent": new["opponent_team"],
         "Venue": new["Venue"],
-        "Position": pd.NA,  # no detailed position data in this source at all
+        "Position": pd.NA,  # the FPL API has no match positions
         "Minutes": new["minutes"],
         "PK": new["penalty_goals"],
         "PKatt": new["penalty_attempts"],
         "CrdY": new["yellow_cards"],
         "CrdR": new["red_cards"],
-        # FPL xG includes penalties: npxG is derived from xG by penalty_reconcile.py --apply
+        # FPL xG includes penalties: fpl_model/fetch/penalty_reconcile.py later derives npxG from it.
         "npxG": new["expected_goals"],
         "xG": new["expected_goals"],
         "xAG": new["expected_assists"],
@@ -135,7 +111,7 @@ def main():
     combined = pd.concat([old_out, new_out], ignore_index=True, sort=False)
     combined = combined.sort_values(["MatchID", "Team"]).reset_index(drop=True)
 
-    # ---- validation ----
+    # Checks: row count, and blanks exactly where each source lacks a column.
     expected_rows = len(old) + len(new)
     assert len(combined) == expected_rows, f"Row count mismatch: {len(combined)} vs expected {expected_rows}"
 
@@ -143,7 +119,7 @@ def main():
     fpl_rows = combined[combined["Data_Source"] == "FPL_API"]
     print(f"Total rows: {len(combined)} ({len(fbref_rows)} fbref + {len(fpl_rows)} FPL_API)")
 
-    # spot-check: NPG should be consistent with FPL's own non_penalty_goals for the FPL portion
+    # NPG computed as Goals - PK should equal FPL's own non_penalty_goals.
     npg_check = new_out["NPG"].values == new["non_penalty_goals"].values
     print(f"NPG (computed as Goals-PK) matches FPL's own non_penalty_goals column: {npg_check.all()} "
           f"({npg_check.sum()}/{len(npg_check)} rows)")

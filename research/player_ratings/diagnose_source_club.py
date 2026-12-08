@@ -33,10 +33,10 @@ def slope(z, A, B):
 
 def main():
     log_path = sys.argv[1]
-    arr, slots = bnp.dataset(with_outcomes=True, log_path=log_path)
+    arr, slots = bnp.load_arrivals(with_outcomes=True, log_path=log_path)
     arr, slots = fp.attach_fotmob(arr, slots, fp.load_fotmob())
     log = pd.read_csv(log_path, encoding="utf-8-sig")
-    arr = npp.incumbent_from_log(arr, log)
+    arr = npp.attach_incumbent_priors(arr, log)
     w = slots["m"]
     arr["z"] = (w * slots["z"]).sum(1) / np.where(w.sum(1) > 0, w.sum(1), 1)
     a = arr[arr["New"] & (arr["all_npxG_N"] > 0) & arr["Path"].isin(["understat", "fotmob"])

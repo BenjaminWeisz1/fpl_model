@@ -72,6 +72,8 @@ def rolling(df, by_group):
 
 
 def loop_check(c_npg, c_ast, ent):
+    raise SystemExit("The youth-multiplier hook (GOAL_MODEL_YOUTH_NPG / _AST) was removed from build_player_ratings.py on 2026-12-08 (it failed). "
+                     "To regenerate these logs, check out commit 50f87f4 and rerun from there.")
     log_path = OUT / "loop_youth.csv"
     env = dict(os.environ, GOAL_MODEL_PREMATCH_LOG=str(log_path), GOAL_MODEL_NEW_PRIORS_FILE=str(OOT_PRIORS),
                GOAL_MODEL_YOUTH_NPG=str(c_npg), GOAL_MODEL_YOUTH_AST=str(c_ast), PYTHONHASHSEED="0")

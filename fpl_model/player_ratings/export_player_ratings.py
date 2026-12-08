@@ -1,30 +1,12 @@
-"""
-Assembles player_ratings.csv -- the weekly one-row-per-player ratings table
-(the second output of the weekly pipeline, alongside predicted_points.csv).
+"""The weekly ratings table, player_ratings.csv: one row per current player.
 
-Columns:
-    Player  -- Web_Name (same identity as predicted_points.csv)
-    Pos     -- D / M / F / G
-    Team    -- 3-letter team code (Team_Short from players_current.csv)
-    Price   -- FPL price
-    NPG     -- NPG/90 from player_goal_assist_ratings.csv
-    Assists -- Assists/90 from player_goal_assist_ratings.csv
-    Defcon  -- P(reach the defcon threshold in a full 90-minute match vs an
-               average opponent), home and away averaged. Produced by
-               fpl_model/defcon/predict.py as defcon_average_probabilities.csv;
-               defenders then carry the points factor (CHANGELOG §159), so this
-               is a real FPL hit chance; blank for goalkeepers (out of scope
-               for the defcon model).
+Joins player_goal_assist_ratings.csv (NPG, Assists per 90) with the defcon model's defcon_average_probabilities.csv
+and writes data/current/state/player_ratings.csv (Player, Pos, Team, Price, NPG, Assists, Defcon). Part-1 stage,
+after the defcon predictions. Defcon is the chance of reaching the defcon threshold in 90 minutes against an average
+opponent, home and away averaged, with defenders' points factor applied (§159); keepers have none. Player is the
+Web_Name, Team the short code and Price the current FPL price. Players who have left the league are left out.
+Join on (Web_Name, Team), never Web_Name alone: Web_Names are not unique.
 
-Players who have left the league are left out (fpl_model/player_availability.py).
-
-Identity gotcha: player_goal_assist_ratings.csv's "Player" column holds
-Web_Name values, NOT full names, while defcon_average_probabilities.csv uses
-full player names -- players_current.csv bridges the two, keyed on
-(Web_Name, Team) because Web_Name is not unique league-wide (shared
-Web_Names exist, e.g. Wesley/Malick Fofana).
-
-Run locally:
     python -m fpl_model.player_ratings.export_player_ratings
 """
 import sys
@@ -44,6 +26,7 @@ OUT_FILE = paths.current_file("player_ratings.csv", root=paths.CURRENT)
 
 
 def _require(path, producer):
+    """Return path, or stop with the stage that produces it."""
     if not path.exists():
         sys.exit(f"ERROR: {path.name} not found in {path.parent} -- "
                  f"run {producer} first.")
@@ -51,10 +34,12 @@ def _require(path, producer):
 
 
 def _mtime(path):
+    """Return a file's modification time as text."""
     return time.strftime("%Y-%m-%d %H:%M", time.localtime(path.stat().st_mtime))
 
 
 def main():
+    """Build and write player_ratings.csv."""
     ratings = pd.read_csv(
         _require(RATINGS_FILE, "fpl_model/player_ratings/build_player_ratings.py"),
         encoding="utf-8-sig")
@@ -64,16 +49,10 @@ def main():
     print(f"Inputs: player_goal_assist_ratings.csv (updated {_mtime(RATINGS_FILE)}), "
           f"defcon_average_probabilities.csv (updated {_mtime(DEFCON_FILE)})")
 
-    # Bridge Web_Name (ratings identity) -> full name (defcon identity) and
-    # the 3-letter team code. Web_Name is NOT unique across the league
-    # (2026-09-03: Wesley/Malick Fofana, Bobby/Sorba Thomas share Web_Names
-    # after the promoted-squads update), so bridge on (Web_Name, Team) --
-    # both files carry the full Team string. Rows whose (Web_Name, Team)
-    # pair is absent from players_current (stale ratings vs a squad update)
-    # fall back to a Web_Name-only match when that name is unambiguous.
-    # Price also comes from players_current: the Price column carried by
-    # player_goal_assist_ratings.csv is frozen at that (manually-run)
-    # stage's last run, so it goes stale as FPL prices move.
+    # players_current.csv bridges the ratings' Web_Name to defcon's full name and gives the team code, keyed on
+    # (Web_Name, Team) because two players can share a Web_Name. A pair missing from players_current.csv (ratings
+    # older than a squad update) falls back to the Web_Name alone when it is unique. Price comes from here too: the
+    # ratings file's copy is as old as its last run.
     bridge = players[["Web_Name", "Team", "Player", "Team_Short", "Price"]]
     pair_key = {(r.Web_Name, r.Team): (r.Player, r.Team_Short, r.Price)
                 for r in bridge.itertuples()}
@@ -95,9 +74,8 @@ def main():
     out["Price"] = [r[2] if r[2] is not None else p
                     for r, p in zip(resolved, out["Price"])]
 
-    # Non-GK players without a defcon value would mean a coverage gap
-    # between players_current and the defcon artifact -- GKs are expected
-    # (the defcon model only covers D/M/F).
+    # An outfield player without a defcon value means the defcon output doesn't cover players_current.csv; keepers
+    # are out of the defcon model's scope.
     bad = out[out["Defcon"].isna() & (out["Pos"] != "G")]
     if len(bad) > 0:
         print(f"WARNING: {len(bad)} non-GK players have no defcon value "
@@ -107,8 +85,8 @@ def main():
         print(f"WARNING: {int(out['Team'].isna().sum())} players could not be "
               f"mapped to a team code")
 
-    # This is a list of options, so players who have left the league come off it (§168).
-    # They stay in players_current.csv and in everything that reads their history.
+    # This is a list of options, so players who have left the league come off it; they stay in players_current.csv
+    # and in everything that reads their history (§168).
     frame = with_availability(players, pd.read_csv(MINUTES_FILE, encoding="utf-8-sig"))
     departed = set(zip(frame.loc[frame["Departed"], "Web_Name"], frame.loc[frame["Departed"], "Team_Short"]))
     gone = [pair in departed for pair in zip(out["Player"], out["Team"])]

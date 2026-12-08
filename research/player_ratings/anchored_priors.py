@@ -143,8 +143,8 @@ def fit_with_cv(arr, slots, target, cz, lv, model=BPriorModel):
     for lam in npp.LAMBDAS:
         tot = 0.0
         for s in sorted(arr["Season"].unique()):
-            tr, trs = npp.subset(arr, slots, arr["Season"] != s)
-            te, tes = npp.subset(arr, slots, arr["Season"] == s)
+            tr, trs = npp.select_rows(arr, slots, arr["Season"] != s)
+            te, tes = npp.select_rows(arr, slots, arr["Season"] == s)
             mdl = model(target, lam, cz, lv).fit(tr, trs)
             tot += npp.sse(mdl.predict(te, tes), te, target).sum()
         if best is None or tot < best[1]:

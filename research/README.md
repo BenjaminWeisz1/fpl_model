@@ -38,3 +38,11 @@ These scripts stay runnable because a decision depends on rerunning them on a fu
 `player_ratings/validate_npxg_floor.py`, `player_ratings/validate_defender_npxg.py`,
 `player_ratings/validate_position_forms.py`, `player_ratings/diagnose_source_club.py`,
 `assemble/validate_keeper_shots_later.py`, `assemble/validate_keeper_saves_later.py`.
+
+## Experiments whose hooks were removed from production
+
+The rating loop no longer carries switches for experiments that failed: the role factor, same-player move
+factors, a fitted youth multiplier, a fitted prior for returning players and position rates from match slots.
+Their scripts still score the logs already saved, but regenerating those logs stops with a message: check out
+commit `50f87f4` to rerun them. `player_ratings/position_rates.py` and `player_ratings/role_shares.py`, the
+tables those experiments used, live here now.
