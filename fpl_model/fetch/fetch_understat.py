@@ -130,7 +130,7 @@ def fbref_team_name(understat_title):
     return UNDERSTAT_TO_FBREF_TEAM_NAME.get(understat_title, understat_title)
 
 
-# ── raw download + cache ───────────────────────────────────────────────────────
+# raw download + cache
 
 def _get_json(url, throttle=True):
     """GET a JSON endpoint with retries/backoff. Never returns an error page."""
@@ -193,7 +193,7 @@ def read_cached_match(match_id):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-# ── parsing ────────────────────────────────────────────────────────────────────
+# parsing
 
 def _to_int(value, default=0):
     try:
@@ -291,7 +291,7 @@ def _season_from_date(date_str):
         return None
 
 
-# ── build the tidy CSV from the cache ──────────────────────────────────────────
+# build the tidy CSV from the cache
 
 def build_positions(seasons, weekly=False):
     """Parse every cached match for `seasons` into understat_match_positions.csv.
@@ -366,7 +366,7 @@ def _fbref_names():
     return set(mr["Home"]) | set(mr["Away"])
 
 
-# ── download driver ────────────────────────────────────────────────────────────
+# download driver
 
 def download_seasons(seasons, limit=None, weekly=False, refresh_league=False,
                      retry_passes=2):

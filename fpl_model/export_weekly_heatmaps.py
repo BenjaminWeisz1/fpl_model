@@ -57,7 +57,7 @@ from matplotlib.patches import Rectangle
 
 from fpl_model.defcon_scaling import points_mu90, prob_at_minutes  # noqa: E402
 
-# ── Configuration ──────────────────────────────────────────────────────────────
+# Configuration
 _OUT_DIR = paths.IMAGES
 _TOP_N = 30                      # players per chart (all 20 teams shown)
 # Excel-style 3-colour scale: red (low) → yellow (middle) → green (high),
@@ -104,7 +104,7 @@ _PART_INPUTS = {
 }
 
 
-# ── Helpers ────────────────────────────────────────────────────────────────────
+# Helpers
 def _active_players() -> set:
     """Return (Web_Name, Team) pairs averaging > ACTIVE_XMINS_PER_GW xMins per gameweek in minutes.csv.
 
@@ -268,7 +268,7 @@ def _render_heatmap(df: pd.DataFrame, sort_col: str, display_cols: list,
         rank_base = [0] * panels
         panel_labels = [str(all_cols[0]).upper()] * panels
 
-    # ── Variable-width columns via pcolormesh ──────────────────────────
+    # Variable-width columns via pcolormesh
     # Meta columns are sized to fit their content; data columns share
     # the remaining space equally.  Char widths use realistic DejaVu
     # Sans metrics (~0.68 em mixed case at cell size, ~0.75 em for
@@ -509,7 +509,7 @@ def _render_scores(df: pd.DataFrame, title: str, filename: str,
 
 
 
-# ── Charts ─────────────────────────────────────────────────────────────────────
+# Charts
 def team_ratings_chart() -> None:
     print("\n── Team ratings ──")
     df = pd.read_csv(_TEAM_RATINGS)
@@ -863,7 +863,7 @@ def next_gameweek_charts() -> None:
     # Predicted scores moved to part 1: fpl_model/team_ratings/predicted_scores.py (2026-11-04).
 
 
-# ── Entry point ────────────────────────────────────────────────────────────────
+# Entry point
 def main() -> int:
     parser = argparse.ArgumentParser(
         description="Render the weekly chart PNGs into images/.")

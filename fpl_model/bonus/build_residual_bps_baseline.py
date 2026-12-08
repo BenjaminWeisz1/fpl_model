@@ -196,7 +196,7 @@ def main():
     with open(paths.current_file("residual_bps_mode.json", root=_DATA), "w", encoding="utf-8") as h:
         json.dump({"pass_bands": use_bands, "reason": reason}, h, indent=2)
 
-    # ---- per-player aggregation with position-level shrinkage ----
+    # per-player aggregation with position-level shrinkage
     out, pos_defaults = aggregate_residuals(rule_df, shrinkage)
 
     print(f"Accounting: consistent (§64); "

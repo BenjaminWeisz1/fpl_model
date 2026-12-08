@@ -36,7 +36,7 @@ def _centered_calibration(label):
     return label.startswith("Defender")
 
 
-# ── Calibration wrapper ──────────────────────────────────────────────
+# Calibration wrapper
 class CalibratedModel:
     """Base model + standalone isotonic calibrator.
     predict_proba applies scaler (if set) then calibrates the raw output.
@@ -57,7 +57,7 @@ class CalibratedModel:
         return np.column_stack([1 - cal, cal])
 
 
-# ── Trained-model cache + parallel RF fits ──────────────────────────
+# Trained-model cache + parallel RF fits
 # Weekly runs retrained all 9 models even when nothing that determines
 # them had changed. tune_and_calibrate now consults a disk cache keyed
 # on a content hash of EVERYTHING that determines the artifact:

@@ -25,7 +25,7 @@ import sys
 
 from pipeline_stages import SCRIPTS, run_pipeline
 
-# ── Pipeline stages (in execution order) ──────────────────────────────────────
+# Pipeline stages (in execution order)
 # ORDER MATTERS: build_penalty_predictions.py reads fixture_goal_predictions.csv
 # (the output of predict_fixture_goals.py), so "Fixture goal predictions" MUST
 # run first -- otherwise penalty predictions silently consumes the previous

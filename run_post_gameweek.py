@@ -22,7 +22,7 @@ import sys
 
 from pipeline_stages import SCRIPTS, run_pipeline
 
-# ── Pipeline stages (in execution order) ──────────────────────────────────────
+# Pipeline stages (in execution order)
 # ORDER MATTERS:
 #   * fetch_fixtures_results.py derives each new result's team xG from the
 #     player stats, so fetch_gameweek_stats.py MUST run before it -- otherwise

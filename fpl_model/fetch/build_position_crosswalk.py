@@ -86,7 +86,7 @@ FWD_SLOTS = {"FW"}
 _PUNC = re.compile(r"[^a-z0-9 ]+")
 
 
-# ── name normalisation + similarity ────────────────────────────────────────────
+# name normalisation + similarity
 
 def norm(s):
     """Accent-stripped, lowercase, punctuation-collapsed, whitespace-collapsed."""
@@ -166,7 +166,7 @@ def coarse_group(labels):
     return g
 
 
-# ── Sub resolution (§4.6) ──────────────────────────────────────────────────────
+# Sub resolution (§4.6)
 
 def build_sub_resolver(up):
     """Per-Understat-id modal STARTING slot, same-season first then career.
@@ -232,7 +232,7 @@ def fotmob_rows(fm, prior, pms_keys):
     return pd.DataFrame(rows)
 
 
-# ── main build ─────────────────────────────────────────────────────────────────
+# main build
 
 def main():
     if not UP_FILE.exists():

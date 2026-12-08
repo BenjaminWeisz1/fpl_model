@@ -51,7 +51,7 @@ def coherent_match(match_players, exp_gc_home, exp_gc_away, home_team, n_draws):
     r = np.clip(3 * mu90[:, None] * minute_frac, 1e-6, None)
     defcon_bps = rng.negative_binomial(r, 0.75) // 3
 
-    # --- coherent team goals (the only change) ---
+    # coherent team goals (the only change)
     home_mask = team == home_team
     e_frac = p60 + (p1 - p60) * sb.AVG_MINUTES_SHORT / 90
     e_player = npg90 * e_frac + pen_att * 0.79

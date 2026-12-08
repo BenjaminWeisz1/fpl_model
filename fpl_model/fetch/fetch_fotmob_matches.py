@@ -108,7 +108,7 @@ def season_dir(season):
     return RAW / str(season)
 
 
-# ── fetching ────────────────────────────────────────────────────────────────
+# fetching
 
 def league_fixtures(season, offline=False):
     """The season's FotMob fixture list, from a fresh league page or the newest saved copy."""
@@ -201,7 +201,7 @@ def sync(season, offline=False):
     return ids, missing
 
 
-# ── parsing ─────────────────────────────────────────────────────────────────
+# parsing
 
 def minute(t, added):
     return float(t) + float(added or 0) / 100.0
@@ -271,7 +271,7 @@ def resolve_identity(players):
     return out, methods
 
 
-# ── slot mapping ────────────────────────────────────────────────────────────
+# slot mapping
 
 def rule_slot(pid):
     """Fixed fallback for a positionId never seen in the overlap: line from the leading digits, side from the last."""
@@ -351,7 +351,7 @@ def label_slots(fm, by_form, by_pid):
     return fm
 
 
-# ── build ───────────────────────────────────────────────────────────────────
+# build
 
 def load_season(season):
     players, shots = [], []

@@ -6,7 +6,7 @@ Split out of predict.py (2026-11-16 cleanup) without changes. Every per-90 quant
 import numpy as np
 import pandas as pd
 
-# ── Position classification ────────────────────────────────────────────
+# Position classification
 # Accepts both detailed fbref positions (CB, FB, WB, etc.) and coarse FPL-API
 # positions (D, M, F) -- the latter come from 2025/26 rows where detailed
 # tactical position data isn't available.
@@ -86,7 +86,7 @@ def pooled_prior_std(est_std, k, prior_per90, pl_values):
     return float(np.sqrt(max(num, 0.0) / (k + n - 1.0)))
 
 
-# ── Cameo filtering for raw features (AvgRaw / Recent5AvgRaw) ─────────
+# Cameo filtering for raw features (AvgRaw / Recent5AvgRaw)
 # Per-90 features already exclude sub-60-min matches (a cameo's per-90 is
 # extrapolation noise: 3 actions in 1 minute -> 270 per-90). Raw per-match
 # volume has the OPPOSITE failure: a cameo's raw total is mechanically

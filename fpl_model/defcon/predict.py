@@ -62,7 +62,7 @@ DEFENDER_FEATURE_MODE = DEFAULT_FEATURE_MODE
 
 
 
-# ── Load data ──────────────────────────────────────────────────────────
+# Load data
 # Read the consolidated player_match_stats.csv (replaces the old player_matchlogs.csv).
 # CBI is now a native column. FPL_API-era Position is a mix: many rows carry a
 # native position (coarse D/M/F/G from the builder, or detailed fbref-style
@@ -88,7 +88,7 @@ print(f"Next round from match_results.csv: {_next_round}")
 print(f"Filtered fixtures to rounds {_next_round}-{_next_round + HORIZON - 1}: {len(fixtures)} fixtures")
 transfers = pd.read_csv(paths.current_file("transfers.csv", root=_DATA))
 
-# ── Transfers-based position fallback (departed players) ──────────────
+# Transfers-based position fallback (departed players)
 # players_current.csv only covers current squads, so FPL_API rows by players
 # who have since left the league (post-window departures, releases, loans)
 # keep NULL Position after the fill above. transfers.csv now covers every
@@ -133,7 +133,7 @@ if _null_pos_mask.any():
     print(f"Transfers position fallback: filled {_filled} of {int(_null_pos_mask.sum())} "
           f"NULL-position rows ({int(matchlogs['Position'].isna().sum())} remain unclassifiable)")
 
-# ── Transfer priors: prior-league defensive evidence ──────────────────
+# Transfer priors: prior-league defensive evidence
 # transfers.csv's Defcon column (populated for new-to-league arrivals,
 # currently only the 2026 intake) seeds a debutant's history features with
 # their prior-league rate instead of an all-zero "rookie" vector -- so a
@@ -196,7 +196,7 @@ for (_p, _s), _v in _TRANSFER_PRIORS.items():
 for _p in _PRIORS_BY_PLAYER:
     _PRIORS_BY_PLAYER[_p].sort(key=lambda x: x[0])
 
-# ── FPL_API -> fbref stat-scale reconciliation ──────────────────────
+# FPL_API -> fbref stat-scale reconciliation
 # FPL's native defensive stats are NOT on fbref's scale for the same
 # players. Paired same-player era comparison (players with >=5 qualifying
 # matches in both eras; ratio-of-sums of player mean per-90 rates; n=130
@@ -254,7 +254,7 @@ matchlogs["Season"] = matchlogs["Season"].astype(int)
 MAX_SEASON = int(matchlogs["Season"].max())
 RECENCY_DECAY = 0.8  # exponential decay factor per season
 
-# ── Detailed per-match position from Understat (CHANGELOG §38, AGENDA §4) ──
+# Detailed per-match position from Understat (CHANGELOG §38, AGENDA §4)
 # The Pos_* multi-hot dummies below are built from this column. Historically
 # they came from `Position`, which is detailed for fbref rows (2017-2024) but
 # only coarse D/M/F for FPL-era rows (2025+) -- so every FPL-era row, including
@@ -294,7 +294,7 @@ else:
           f"falling back to coarse Position (run build_position_crosswalk.py).")
     matchlogs["Position_Detailed"] = matchlogs["Position"]
 
-# ── Pre-compute recency-weighted seasonal aggregates ──────────────────
+# Pre-compute recency-weighted seasonal aggregates
 def compute_season_aggregates(pos_mask, stat_col, per90_col):
     """Pre-compute per-season aggregates for opponent, team, and venue.
     All three now use per90_col -- previously opponent/team used raw stat_col,
@@ -422,7 +422,7 @@ mid_prior_opp, mid_prior_team, mid_prior_venue, mid_final_opp, mid_final_team, m
 fwd_agg = compute_season_aggregates(matchlogs["IsForward"], "DefStats_Mid", "Per90_Mid")
 fwd_prior_opp, fwd_prior_team, fwd_prior_venue, fwd_final_opp, fwd_final_team, fwd_final_venue = fwd_agg
 
-# ── Player career aggregates (pure) + prior std/pct estimators ────────
+# Player career aggregates (pure) + prior std/pct estimators
 # Computed BEFORE build_dataset because prior-seeded rows borrow StdPer90 /
 # PctAboveThreshold estimates from players with similar in-dataset rates.
 # "Pure" = in-dataset only (no prior blending), so the estimator reflects
@@ -513,7 +513,7 @@ mid_std_estimator = estimate_std_and_pct(mid_player_feats_pure)
 fwd_player_feats_pure = precompute_player_features(matchlogs["IsForward"], "DefStats_Mid", "Per90_Mid", 12, MID_FWD_DETAILED_POS)
 fwd_std_estimator = estimate_std_and_pct(fwd_player_feats_pure)
 
-# ── Build player-match feature dataset ────────────────────────────────
+# Build player-match feature dataset
 def build_dataset(df, pos_cols, stat_col, per90_col, threshold, prior_opp, prior_team, prior_venue, detailed_positions,
                   use_priors=True, std_pct_estimator=None):
     """Build labeled dataset with temporal opponent/team/venue features.
@@ -717,14 +717,14 @@ FWD_FEATURE_COLS = list(MID_FEATURE_COLS)
 DEF_FEATURE_COLS = [c for c in DEF_FEATURE_COLS if c != "OpponentAvgStat"] + ["OppFactor"]
 MID_FEATURE_COLS = [c for c in MID_FEATURE_COLS if c != "OpponentAvgStat"] + ["OppFactor"]
 
-# ── Out-of-time validation ────────────────────────────────────────────
+# Out-of-time validation
 # Train on all seasons except the most recent; evaluate on the most recent.
 # This mirrors real-world deployment (train on history, predict the future)
 # and gives an honest estimate of generalisation performance.
 
 
 
-# ── Hyperparameter grids and model configs ──────────────────────────
+# Hyperparameter grids and model configs
 # Tuning grids for RandomizedSearchCV. Defaults below are the locked-in
 # §19 production picks (2026-09-03 tuned run). DEFCON_TUNE=0 is the
 # weekly-run default since 2026-09-04; set DEFCON_TUNE=1 to re-run the
@@ -1030,7 +1030,7 @@ for _label, _val_on, _off, _model, _cols in [
              for lab in _labs if (b_off == lab).sum() or (b_on == lab).sum()]
     print(f"    MatchesPlayed buckets OFF -> ON: {' | '.join(parts)}")
 
-# ── Promoted team adjustments ─────────────────────────────────────────
+# Promoted team adjustments
 PROMOTED_TEAMS = {"Hull City", "Coventry City", "Ipswich Town"}
 PROMOTED_DEF_RATIO = 1.067
 
@@ -1054,7 +1054,7 @@ for team in PROMOTED_TEAMS:
     if team not in fwd_final_opp:
         fwd_final_opp[team] = np.mean(list(fwd_final_opp.values()))
 
-# ── Train models ──────────────────────────────────────────────────────
+# Train models
 
 def train_and_evaluate(df, label, model_name, feature_cols):
     """Train the specified model with optional hyperparameter tuning, then
@@ -1085,7 +1085,7 @@ fwd_model, _, _ = train_and_evaluate(df_fwd, "Forward", "RF_FWD", FWD_FEATURE_CO
 # frames and can never be hit again -- prune them now.
 prune_model_cache()
 
-# ── Build player profiles for prediction ──────────────────────────────
+# Build player profiles for prediction
 print("\n" + "=" * 60)
 print("GENERATING PREDICTIONS FOR FUTURE FIXTURES")
 print("=" * 60)
@@ -1122,7 +1122,7 @@ matched = current_players & matchlog_players
 print(f"Players with matchlog history: {len(matched)} / {len(current_players)}")
 player_map = {p: p for p in matched}
 
-# ── Transfer-based features ──────────────────────────────────────────
+# Transfer-based features
 # Season-aware fallback for squad players with NO matchlog rows at all:
 # seed features from their transfer prior for the current season (the same
 # prior-seeding build_dataset applies to debut rows). Arrivals who have
@@ -1145,7 +1145,7 @@ mid_transfer_lookup = def_transfer_lookup  # prior rate/weight are position-agno
 print(f"Transfer players (defender model): {len(def_transfer_lookup)}")
 print(f"Transfer players (mid/fwd model): {len(mid_transfer_lookup)}")
 
-# ── Generate predictions (batch mode) ────────────────────────────────
+# Generate predictions (batch mode)
 # Position dummies default to all-zero for youth/no-history and transfer-tier
 # players -- we have no reliable detailed-position evidence for either group
 # (transfers.csv only has coarse D/M/F, not detailed tactical positions), so
@@ -1330,7 +1330,7 @@ if fwd_mask.any():
 results = pred_df.drop(columns=["_model"]).copy()
 results["Probability_at_90min"] = results["Probability"].round(4)
 
-# ── Scale each player's probability to their ACTUAL expected minutes ──
+# Scale each player's probability to their ACTUAL expected minutes
 # The model above predicts P(reach threshold | 90 minutes). To use this for
 # a player with partial expected minutes, we invert the probability back to
 # an implied mean defcon rate via the same NB(r=3*mu, p=0.75) relationship
@@ -1390,7 +1390,7 @@ def _scale_row(row):
 results["Probability"] = results.apply(_scale_row, axis=1).round(4)
 results = results.sort_values(["MatchID", "Team", "Player"]).reset_index(drop=True)
 
-# ── Save results ──────────────────────────────────────────────────────
+# Save results
 results.to_csv(paths.current_file("predictions_defensive.csv", root=_DATA), index=False)
 print("\nPredictions saved to predictions_defensive.csv")
 print(f"Total predictions: {len(results)}")
@@ -1420,7 +1420,7 @@ print(f"  Transfer data only: {n_tr}")
 print(f"  Youth/defaults (no data): {n_youth}")
 print(f"  Total unique D/M/F players: {n_ml + n_tr + n_youth}")
 
-# ── Average-opponent 90-minute defcon (player_ratings.csv artifact) ────
+# Average-opponent 90-minute defcon (player_ratings.csv artifact)
 # A fixture-neutral defcon probability for the weekly player_ratings.csv
 # export (assembled by fpl_model/player_ratings/export_player_ratings.py):
 # P(defcon >= threshold | full 90-minute match vs an average opponent).
