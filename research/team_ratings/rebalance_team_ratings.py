@@ -76,7 +76,7 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
-from fpl_model.team_ratings.update_team_ratings import alpha, beta, home_advantage, money_weight
+from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE, alpha, beta, money_weight
 from research.team_ratings import ratings_fast
 from research.team_ratings.evaluate_team_ratings_oot import OUT_DIR, cs_bin_table, load_inputs, summarize_predictions
 from research.team_ratings.ratings_fast import fast_run, frozen_predict_fast
@@ -139,7 +139,7 @@ def main():
     t_start = time.perf_counter()
     df, prior_map, data_meta = load_inputs()
     prod = {"alpha": alpha, "beta": beta,
-            "home_advantage": home_advantage, "money_weight": money_weight}
+            "home_advantage": HOME_ADVANTAGE, "money_weight": money_weight}
     ave_full = float(pd.concat([df["Home_NPG"], df["Away_NPG"]]).mean())
     ctx = build_context(df)
 
@@ -151,7 +151,7 @@ def main():
         f"{data_meta['match_results']['mtime']}), "
         f"money_priors {data_meta['money_priors']['rows']} rows")
     say(f"  cutoffs: {list(CUTOFFS)} (rolling origin, same as §20/§21)")
-    say(f"  params: {fmt_params(prod)}, home_advantage={home_advantage:.9f} "
+    say(f"  params: {fmt_params(prod)}, home_advantage={HOME_ADVANTAGE:.9f} "
         f"(production, fixed -- no re-tuning in this pass)")
     say("  rebalancing: at the start of EVERY season (2017-2026), after prune +")
     say("    money blend, before the season's first match, over ALL season teams")
@@ -168,7 +168,7 @@ def main():
     say("if the aggregate improves. Scoring rule fixed above in this script's")
     say("docstring before the run.")
 
-    # ── Verification guard: fast engine (both modes) vs references ──
+    # Verification guard: fast engine (both modes) vs references
     say()
     say("-" * 60)
     say("VERIFICATION GUARD: fast engine vs verbatim references")
@@ -196,7 +196,7 @@ def main():
         say("  the fast engine / reference divergence before drawing conclusions.")
         return 1
 
-    # ── Guardrail 1: baseline first ──
+    # Guardrail 1: baseline first
     say()
     say("-" * 60)
     say("GUARDRAIL 1: BASELINE (production, no rebalancing) ON THIS HARNESS")
@@ -230,7 +230,7 @@ def main():
             say("  cross-check vs stored baseline.json: SKIPPED "
                 "(match_results.csv changed since that run)")
 
-    # ── Mechanism check: the gap rebalancing corrects ──
+    # Mechanism check: the gap rebalancing corrects
     mid = evaluate(prod, ctx, prior_map, rebalance="midpoint")
     dfa = evaluate(prod, ctx, prior_map, rebalance="defense")
 
@@ -269,7 +269,7 @@ def main():
         say(f"    cutoff {c}: baseline {bg['gap']:+.4f} -> rebalanced pre-gap "
             f"{rg['gap']:+.4f} (k_a {rg['k_attack']:.4f}, k_d {rg['k_defense']:.4f})")
 
-    # ── Primary comparison: rebalanced (midpoint) vs baseline ──
+    # Primary comparison: rebalanced (midpoint) vs baseline
     say()
     say("-" * 60)
     say("REBALANCING (midpoint anchor) vs BASELINE")
@@ -295,7 +295,7 @@ def main():
             f"{' | '.join(parts)}")
         say(f"    cutoffs improved: {improved}/{len(CUTOFFS)}")
 
-    # ── Pre-registration scorecard ──
+    # Pre-registration scorecard
     improvements = {c: ll(base, "frozen", c) - ll(mid, "frozen", c)
                     for c in CUTOFFS}
     seq = [improvements[c] for c in CUTOFFS]
@@ -321,7 +321,7 @@ def main():
            " -- pattern present but noisy" if prediction == "PARTIAL" else
            " -- flat/reversed: mechanism not operating as theorized"))
 
-    # ── Guardrail 2: noise band + walk-forward survival ──
+    # Guardrail 2: noise band + walk-forward survival
     d_frozen = mid["pooled_frozen"]["poisson_ll_per_tm"] - base["pooled_frozen"]["poisson_ll_per_tm"]
     d_wf = mid["pooled_wf"]["poisson_ll_per_tm"] - base["pooled_wf"]["poisson_ll_per_tm"]
     gain = -d_frozen
@@ -347,7 +347,7 @@ def main():
         say("    magnitude is far below the noise band and the pooled aggregate")
         say("    is negative -- the pattern carries no practical weight here.")
 
-    # ── Clean-sheet reliability ──
+    # Clean-sheet reliability
     say()
     say("  clean-sheet reliability, pooled held-out frozen (baseline -> rebalanced):")
     say(f"    {'P(CS) bin':<18s}{'n':>7s}{'pred':>9s}{'obs':>9s}   "
@@ -358,7 +358,7 @@ def main():
         say(f"    {rb['bin']:<18s}{rb['n']:>7d}{rb['pred']:>9.3f}{rb['obs']:>9.3f}"
             f"   {rm['pred']:>9.3f}{rm['obs']:>9.3f}")
 
-    # ── Sensitivity: defense-anchored variant ──
+    # Sensitivity: defense-anchored variant
     say()
     say("-" * 60)
     say("SENSITIVITY: defense-anchored variant (the M-choice flag)")
@@ -382,7 +382,7 @@ def main():
     say(f"  direction agreement (frozen pooled): "
         f"{'YES -- conclusion not anchor-dependent' if agree else 'NO -- conclusion FLIPS with the anchor choice (flag)'}")
 
-    # ── Verdict (guardrail 4) ──
+    # Verdict (guardrail 4)
     say()
     say("-" * 60)
     say("VERDICT (guardrail 4: nothing is shipped automatically)")
@@ -415,7 +415,7 @@ def main():
     say()
     say("  update_team_ratings.py is UNCHANGED by this script.")
 
-    # ── Save artifacts ──
+    # Save artifacts
     total_time = time.perf_counter() - t_start
     say()
     say(f"  total wall time: {total_time:.0f}s")

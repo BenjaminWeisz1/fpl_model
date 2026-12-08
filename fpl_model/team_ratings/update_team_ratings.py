@@ -21,7 +21,7 @@ from fpl_model import paths
 
 alpha = 0.045
 beta = 0.8
-home_advantage = 1.084340351
+HOME_ADVANTAGE = 1.084340351
 money_weight = 0.3
 
 MATCH_RESULTS_FILE = paths.current_file("match_results.csv", root=paths.CURRENT)
@@ -80,8 +80,8 @@ def main():
         h_def = ratings.loc[ratings["Team"] == home, "Defense_Rating"].iloc[0]
         a_def = ratings.loc[ratings["Team"] == away, "Defense_Rating"].iloc[0]
 
-        pred_home_goals = h_atk * (a_def / ave_goals) * home_advantage
-        pred_away_goals = a_atk * (h_def / ave_goals) * (2 - home_advantage)
+        pred_home_goals = h_atk * (a_def / ave_goals) * HOME_ADVANTAGE
+        pred_away_goals = a_atk * (h_def / ave_goals) * (2 - HOME_ADVANTAGE)
 
         home_preds.append(pred_home_goals)
         away_preds.append(pred_away_goals)

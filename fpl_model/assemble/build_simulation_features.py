@@ -20,7 +20,7 @@ from fpl_model.league_rates import (  # noqa: E402
     penalty_rates,
     recorded_clock_scale,
 )
-from fpl_model.team_ratings.update_team_ratings import home_advantage  # noqa: E402
+from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE  # noqa: E402
 
 PEN_ATTEMPTS_PER_NPG, PEN_CONVERSION = penalty_rates()
 
@@ -166,7 +166,7 @@ def main():
             if fixture_row.empty or mp_row.empty:
                 continue
             fixture_row = fixture_row.iloc[0]
-            venue_att = home_advantage if fixture_row["Venue"] == "Home" else 2 - home_advantage  # as the rating loop (§181)
+            venue_att = HOME_ADVANTAGE if fixture_row["Venue"] == "Home" else 2 - HOME_ADVANTAGE  # as the rating loop (§181)
 
             xmins = mp_row[f"xMins_GW{gw}"].values[0]
             p60 = mp_row[f"P60_GW{gw}"].values[0]

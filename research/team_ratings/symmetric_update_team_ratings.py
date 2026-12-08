@@ -28,7 +28,7 @@ first-order skeleton of the §24 Kalman update (x += K(num-lam) at
 steady-state gain), so the ladder below is a genuine decomposition.
 
 Design: an A/B with ZERO hyperparameter selection -- production alpha,
-beta, money_weight, home_advantage; only the update expression differs.
+beta, money_weight, HOME_ADVANTAGE; only the update expression differs.
 The primary decision number is therefore leakage-free by construction
 (nothing is tuned on anything). Secondary: an alpha sensitivity sweep
 (the form change slightly increases effective step size, and the §21
@@ -121,7 +121,7 @@ Whatever the verdict, update_team_ratings.py is NOT touched -- shipping
 any change is a separate human review decision (guardrail, unchanged
 since §20).
 
-Out of scope: re-tuning beta/money_weight/home_advantage, promoted-team
+Out of scope: re-tuning beta/money_weight/HOME_ADVANTAGE, promoted-team
 entry changes, rebuilding any Kalman component on top of the symmetric
 engine (that would be §24 again), shipping without review.
 
@@ -140,7 +140,7 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
-from fpl_model.team_ratings.update_team_ratings import alpha, beta, home_advantage, money_weight
+from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE, alpha, beta, money_weight
 from research.team_ratings import ratings_fast
 from research.team_ratings.evaluate_team_ratings_oot import OUT_DIR, load_inputs, summarize_predictions
 from research.team_ratings.kalman_team_ratings import (
@@ -182,7 +182,7 @@ def say(line=""):
     _REPORT_LINES.append(line)
 
 
-# ── The engine: the incumbent with ONE expression changed ───────────
+# The engine: the incumbent with ONE expression changed
 
 def sym_run(df, ave_goals, params, prior_map, snapshot_seasons=()):
     """The incumbent engine (a verbatim copy of fast_run's loop:
@@ -291,7 +291,7 @@ def sym_wf_train_ll(params, train_df, ave, prior_map):
     return s["poisson_ll_per_tm"]
 
 
-# ── Correctness: the §24 pattern, before any comparison ─────────────
+# Correctness: the §24 pattern, before any comparison
 
 def sym_toy(say):
     """STEP 0a. Returns (ok, max_diff)."""
@@ -410,13 +410,13 @@ def load_k24_selection(data_meta, say):
     return {c: dict(v) for c, v in K24_FALLBACK.items()}, stored
 
 
-# ── Main ─────────────────────────────────────────────────────────────
+# Main
 
 def main():
     t0 = time.perf_counter()
     df, prior_map, data_meta = load_inputs()
     prod = {"alpha": alpha, "beta": beta,
-            "home_advantage": home_advantage, "money_weight": money_weight}
+            "home_advantage": HOME_ADVANTAGE, "money_weight": money_weight}
     ave_full = float(pd.concat([df["Home_NPG"], df["Away_NPG"]]).mean())
     df = add_match_indices(df)
     ctx = build_context(df)
@@ -431,7 +431,7 @@ def main():
         f"money_priors {data_meta['money_priors']['rows']} rows")
     say(f"  cutoffs: {list(CUTOFFS)} (rolling origin, same as §20-§24)")
     say(f"  everything at production: {fmt_params(prod)}, "
-        f"home_advantage={home_advantage:.9f}")
+        f"home_advantage={HOME_ADVANTAGE:.9f}")
     say("  THE change (one expression, four lines):")
     say("    incumbent: rating *= (1 - alpha + alpha * num / pred)")
     say("    symmetric: rating *= exp(alpha * (num - pred) / pred)")
@@ -460,7 +460,7 @@ def main():
     say("FORM_HURTS_CHECK_ALPHA if <= -0.001 (read the alpha surface")
     say("before concluding the form is bad).")
 
-    # ── STEP 0: correctness before any comparison ───────────────────
+    # STEP 0: correctness before any comparison
     say()
     say("-" * 60)
     say("STEP 0: CORRECTNESS -- second-order equivalence + engine identity")
@@ -473,7 +473,7 @@ def main():
         say("  below would be trustworthy).")
         return 1
 
-    # ── STEP 1: guard + baseline ────────────────────────────────────
+    # STEP 1: guard + baseline
     say()
     say("-" * 60)
     say("STEP 1: VERIFICATION GUARD (incumbent engine) + BASELINE")
@@ -520,7 +520,7 @@ def main():
             say("  cross-check vs stored baseline.json: SKIPPED "
                 "(match_results.csv changed since that run)")
 
-    # ── STEP 2: THE A/B + decomposition ladder ──────────────────────
+    # STEP 2: THE A/B + decomposition ladder
     say()
     say("-" * 60)
     say("STEP 2: THE A/B (production alpha, form swapped, nothing else)")
@@ -611,7 +611,7 @@ def main():
             f"(|diff| {abs(ref_delta - cur_delta):.1e}) -> "
             f"{'MATCH' if abs(ref_delta - cur_delta) < 1e-9 else 'MISMATCH'}")
 
-    # ── STEP 3: alpha sensitivity ───────────────────────────────────
+    # STEP 3: alpha sensitivity
     say()
     say("-" * 60)
     say("STEP 3: ALPHA SENSITIVITY (the form slightly increases effective")
@@ -659,7 +659,7 @@ def main():
         f"{sa_f:.4f} ({sa_f - b_f:+.4f} vs incumbent; {sa_f - sym_f:+.4f} "
         f"vs fixed 0.045) | wf {sa_w:.4f} ({sa_w - b_w:+.4f})")
 
-    # ── STEP 4: scorecard + verdict ─────────────────────────────────
+    # STEP 4: scorecard + verdict
     say()
     say("-" * 60)
     say("SCORECARD vs PRE-REGISTERED PREDICTION")
@@ -735,7 +735,7 @@ def main():
     say("  update_team_ratings.py UNCHANGED (measured, not shipped);")
     say("  adoption of anything here is a separate review decision.")
 
-    # ── Artifacts ───────────────────────────────────────────────────
+    # Artifacts
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     grid_rows = [dict(r, note=None) for r in surf] + [
         {"alpha": None, "pooled_frozen_ll": b_f, "pooled_wf_ll": b_w,

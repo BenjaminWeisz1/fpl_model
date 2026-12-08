@@ -57,7 +57,7 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
-from fpl_model.team_ratings.update_team_ratings import alpha, beta, home_advantage, money_weight
+from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE, alpha, beta, money_weight
 from research.team_ratings import ratings_fast
 from research.team_ratings.evaluate_team_ratings_oot import OUT_DIR, cs_bin_table, load_inputs, summarize_predictions
 from research.team_ratings.ratings_fast import fast_run, frozen_predict_fast
@@ -154,7 +154,7 @@ def main():
     t_start = time.perf_counter()
     df, prior_map, data_meta = load_inputs()
     prod_params = {"alpha": alpha, "beta": beta,
-                   "home_advantage": home_advantage, "money_weight": money_weight}
+                   "home_advantage": HOME_ADVANTAGE, "money_weight": money_weight}
     ave_full = float(pd.concat([df["Home_NPG"], df["Away_NPG"]]).mean())
     ctx = build_context(df)
 
@@ -171,7 +171,7 @@ def main():
         f"= {len(ALPHAS) * len(BETAS) * len(MWEIGHTS)} combinations")
     say(f"  cutoffs: {list(CUTOFFS)} (rolling origin: train Season < C, score Season == C)")
     say(f"  production (baseline): {fmt_params(prod_params)}, "
-        f"home_advantage={home_advantage:.9f} (fixed, not tuned)")
+        f"home_advantage={HOME_ADVANTAGE:.9f} (fixed, not tuned)")
     say("  primary metric: pooled FROZEN Poisson LL per team-match across all "
         "cutoffs' held-out matches (sample-size-weighted);")
     say("  unweighted cutoff mean + walk-forward pooled reported alongside")
@@ -181,7 +181,7 @@ def main():
     say("  2. money_weight the parameter most likely to move materially")
     say("  3. any boundary winner is a range-extension flag, not a ship")
 
-    # ── Verification guard (unconditional; abort on failure) ──
+    # Verification guard (unconditional; abort on failure)
     say()
     say("-" * 60)
     say("VERIFICATION GUARD: fast engine vs verbatim reference loop")
@@ -192,7 +192,7 @@ def main():
                        f"({len(ctx['frames'][c])} rows; walk-forward + snapshot + frozen)",
                        ctx["frames"][c], ctx["ave"][c], prod_params, c))
     for a_, b_, m_ in CORNER_PARAMS:
-        p = {"alpha": a_, "beta": b_, "home_advantage": home_advantage,
+        p = {"alpha": a_, "beta": b_, "home_advantage": HOME_ADVANTAGE,
              "money_weight": m_}
         checks.append((f"grid corner alpha={a_}, beta={b_}, mw={m_} "
                        f"(full history, {len(df)} rows; walk-forward)",
@@ -207,7 +207,7 @@ def main():
         say("  fix the fast engine / reference divergence before tuning.")
         return 1
 
-    # ── Guardrail 1: production baseline first ──
+    # Guardrail 1: production baseline first
     say()
     say("-" * 60)
     say("BASELINE: PRODUCTION VALUES ON THIS HARNESS (guardrail 1)")
@@ -246,7 +246,7 @@ def main():
                 "(match_results.csv changed since that run -- re-run the "
                 "harness baseline on this snapshot)")
 
-    # ── Grid search ──
+    # Grid search
     say()
     say("-" * 60)
     say(f"GRID SEARCH: {len(ALPHAS) * len(BETAS) * len(MWEIGHTS)} combinations x "
@@ -258,7 +258,7 @@ def main():
     for a_ in ALPHAS:
         for b_ in BETAS:
             for m_ in MWEIGHTS:
-                p = {"alpha": a_, "beta": b_, "home_advantage": home_advantage,
+                p = {"alpha": a_, "beta": b_, "home_advantage": HOME_ADVANTAGE,
                      "money_weight": m_}
                 per, pooled_f, _, _, pooled_w = evaluate_combo(p, ctx, prior_map)
                 rows.append(combo_row(p, per, pooled_f, pooled_w))
@@ -276,10 +276,10 @@ def main():
     base_rank = int(grid.loc[grid["is_baseline"], "rank"].iloc[0])
     winner = grid.loc[~grid["is_baseline"]].iloc[0]
     win_params = {"alpha": float(winner["alpha"]), "beta": float(winner["beta"]),
-                  "home_advantage": home_advantage,
+                  "home_advantage": HOME_ADVANTAGE,
                   "money_weight": float(winner["money_weight"])}
 
-    # ── Results: top table ──
+    # Results: top table
     say()
     say("-" * 60)
     say("TOP 10 BY POOLED FROZEN POISSON LL (primary)")
@@ -295,7 +295,7 @@ def main():
     say(f"  (production baseline ranks #{base_rank} of {len(grid)} on the "
         f"primary metric)")
 
-    # ── Winner analysis ──
+    # Winner analysis
     say()
     say("-" * 60)
     say("WINNER ANALYSIS")
@@ -453,7 +453,7 @@ def main():
     say()
     say("  update_team_ratings.py is UNCHANGED by this script.")
 
-    # ── Save artifacts ──
+    # Save artifacts
     total_time = time.perf_counter() - t_start
     say()
     say(f"  total wall time: {total_time:.0f}s")

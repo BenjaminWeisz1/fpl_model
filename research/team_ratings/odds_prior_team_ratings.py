@@ -43,16 +43,16 @@ from research.team_ratings.evaluate_team_ratings_oot import (
     CS_PEN_GOAL_MULT,
     DEFAULT_CUTOFFS,
     EPS,
+    HOME_ADVANTAGE,
     OUT_DIR,
     alpha,
     beta,
-    home_advantage,
     load_inputs,
     money_weight,
 )
 from research.team_ratings.ratings_fast import fast_run, frozen_predict_fast, verify_against_reference
 
-PARAMS = {"alpha": alpha, "beta": beta, "home_advantage": home_advantage,
+PARAMS = {"alpha": alpha, "beta": beta, "home_advantage": HOME_ADVANTAGE,
           "money_weight": money_weight}
 W_GRID = [round(x, 1) for x in np.arange(0, 1.01, 0.1)]
 EARLY_N = 10            # "first 10 matches" of a promoted team
@@ -67,7 +67,7 @@ def say(line=""):
     _LINES.append(line)
 
 
-# ── Odds -> implied goals ────────────────────────────────────────────
+# Odds -> implied goals
 
 _G = np.arange(11)
 _TOT = np.add.outer(_G, _G)
@@ -114,7 +114,7 @@ def gw1_odds(seasons):
     return pd.DataFrame(rows)
 
 
-# ── Prior construction ───────────────────────────────────────────────
+# Prior construction
 
 def odds_signal(odds, promoted):
     """Signal factory: GW1 odds inverted through the opponent's snapshot.
@@ -223,7 +223,7 @@ def tier_mean(res_list, mode, tier):
     return num / den if den else float("nan")
 
 
-# ── Main ─────────────────────────────────────────────────────────────
+# Main
 
 def promoted_by_season(df):
     seasons = sorted(int(s) for s in df["Season"].unique())

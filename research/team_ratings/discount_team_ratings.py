@@ -140,7 +140,7 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
-from fpl_model.team_ratings.update_team_ratings import alpha, beta, home_advantage, money_weight
+from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE, alpha, beta, money_weight
 from research.team_ratings import ratings_fast
 from research.team_ratings.evaluate_team_ratings_oot import (
     EPS,
@@ -401,7 +401,7 @@ def main():
     t0 = time.perf_counter()
     df, prior_map, data_meta = load_inputs()
     prod = {"alpha": alpha, "beta": beta,
-            "home_advantage": home_advantage, "money_weight": money_weight}
+            "home_advantage": HOME_ADVANTAGE, "money_weight": money_weight}
     ave_full = float(pd.concat([df["Home_NPG"], df["Away_NPG"]]).mean())
     ctx = build_context(df)
     seasons, team_sets = build_season_teams(df)
@@ -414,7 +414,7 @@ def main():
         f"{data_meta['match_results']['mtime']}), "
         f"money_priors {data_meta['money_priors']['rows']} rows")
     say(f"  cutoffs: {list(CUTOFFS)} (rolling origin, same as §20-§22)")
-    say(f"  params: {fmt_params(prod)}, home_advantage={home_advantage:.9f} "
+    say(f"  params: {fmt_params(prod)}, home_advantage={HOME_ADVANTAGE:.9f} "
         f"(production, fixed)")
     say("  change under test: teams entering the pool via the 100%-money")
     say("    branch start at (d_atk * Money_GF, d_def * Money_GA) instead of")
@@ -437,7 +437,7 @@ def main():
     say("since non-promoted teams are untouched by this change. Scoring rule")
     say("fixed in this script's docstring before the run.")
 
-    # ── Step 1: estimate the discount ───────────────────────────────
+    # Step 1: estimate the discount
     est = estimate_discount(df, prior_map, seasons, team_sets)
     say()
     say("-" * 60)
@@ -527,7 +527,7 @@ def main():
     say("    estimate; the full-sample contrast run below quantifies the")
     say("    in-sample flattery of the 2023-2025 cutoffs.)")
 
-    # ── Step 2: verification guard ──────────────────────────────────
+    # Step 2: verification guard
     say()
     say("-" * 60)
     say("STEP 2: VERIFICATION GUARD -- fast engine vs verbatim references")
@@ -561,7 +561,7 @@ def main():
         say("  the fast engine / reference divergence before drawing conclusions.")
         return 1
 
-    # ── Step 3: guardrail 1, baseline per tier ──────────────────────
+    # Step 3: guardrail 1, baseline per tier
     say()
     say("-" * 60)
     say("STEP 3: GUARDRAIL 1 -- BASELINE (production, no discount), TIERED")
@@ -602,7 +602,7 @@ def main():
             say("  cross-check vs stored baseline.json: SKIPPED "
                 "(match_results.csv changed since that run)")
 
-    # ── Step 4: validation, rolling-origin discounts ────────────────
+    # Step 4: validation, rolling-origin discounts
     say()
     say("-" * 60)
     say("STEP 4: VALIDATION -- rolling-origin discounts vs BASELINE, TIERED")
@@ -643,9 +643,9 @@ def main():
             f"({d_w:+.4f}) | MAE {bf['mae']:.4f} -> {vf['mae']:.4f} | CS LL "
             f"{bf['cs_ll']:.4f} -> {vf['cs_ll']:.4f} (n={bf['n_matches']})")
 
-    # ── Tier-(b) propagation check (direct tier-(b) matches are ────
-    # untouched; the difference is the training-history propagation ──
-    # of discounted promoted entries into continuing-team ratings) ──
+    # Tier-(b) propagation check (direct tier-(b) matches are
+    # untouched; the difference is the training-history propagation
+    # of discounted promoted entries into continuing-team ratings)
     max_b = 0.0
     for c in CUTOFFS:
         a1, a2 = disc["per"][c]["ll_f_b"], base["per"][c]["ll_f_b"]
@@ -669,7 +669,7 @@ def main():
         say("    -> larger than the near-zero expectation -- inspect before")
         say("       trusting the tier-(a) reading")
 
-    # ── Tier (a) instance-level view + cluster bootstrap ───────────
+    # Tier (a) instance-level view + cluster bootstrap
     deltas, cluster_tm = [], []
     for c in CUTOFFS:
         deltas.append(disc["per"][c]["ll_f_a"] - base["per"][c]["ll_f_a"])
@@ -700,7 +700,7 @@ def main():
     say(f"    95% CI [{lo:+.4f}, {hi:+.4f}], median {med:+.4f} -- "
         f"{'EXCLUDES zero' if (lo < 0 and hi < 0) or (lo > 0 and hi > 0) else 'STRADDLES zero'}")
 
-    # ── Full-sample contrast ────────────────────────────────────────
+    # Full-sample contrast
     say()
     say("  FULL-SAMPLE-DISCOUNT CONTRAST (every cutoff scored with d = the")
     say("  full-sample estimate -- quantifies the in-sample flattery of")
@@ -716,7 +716,7 @@ def main():
         say(f"    {label}: rolling-origin {d_roll:+.4f} vs full-sample "
             f"{d_fullr:+.4f} (flattery {d_fullr - d_roll:+.4f})")
 
-    # ── Tier (a) clean-sheet reliability ───────────────────────────
+    # Tier (a) clean-sheet reliability
     say()
     say("  tier (a) clean-sheet reliability, pooled (equal-count bins on")
     say("  predicted P(clean sheet); the entry discount moves exactly these")
@@ -729,7 +729,7 @@ def main():
             say(f"      {r['bin']:<18}n={r['n']:>4}  pred {r['pred']:.3f}  "
                 f"obs {r['obs']:.3f}")
 
-    # ── Scorecard ───────────────────────────────────────────────────
+    # Scorecard
     say()
     say("-" * 60)
     say("SCORECARD vs PRE-REGISTERED PREDICTION")
@@ -757,7 +757,7 @@ def main():
     say("  the cluster bootstrap above -- not the pooled band -- is the")
     say("  tier-level judgment.")
 
-    # ── Verdict ─────────────────────────────────────────────────────
+    # Verdict
     say()
     say("-" * 60)
     say("VERDICT")
@@ -784,7 +784,7 @@ def main():
     say(f"  values would be the full-sample estimates: d_attack={d_full[0]:.4f},"
         f" d_defense={d_full[1]:.4f}.")
 
-    # ── Artifacts ───────────────────────────────────────────────────
+    # Artifacts
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     report = OUT_DIR / "discount_report.txt"
     report.write_text("\n".join(_REPORT_LINES) + "\n", encoding="utf-8")

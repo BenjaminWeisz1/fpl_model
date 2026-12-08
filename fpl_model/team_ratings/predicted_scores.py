@@ -22,7 +22,7 @@ from fpl_model import paths
 _DATA = paths.CURRENT
 
 from fpl_model.league_rates import current_season, mean_npg, penalty_rates  # noqa: E402
-from fpl_model.team_ratings.update_team_ratings import home_advantage  # noqa: E402
+from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE  # noqa: E402
 
 FPL_API = "https://fantasy.premierleague.com/api"
 
@@ -80,8 +80,8 @@ def predicted_scores(round_num):
     pen = 1 + attempts_per_npg * conversion
     h, a = ratings.loc[fx["Home"]].reset_index(drop=True), ratings.loc[fx["Away"]].reset_index(drop=True)
     fx = fx.reset_index(drop=True)
-    fx["Home_Goals"] = h["Attack_Rating"] * (a["Defense_Rating"] / avg) * home_advantage * pen
-    fx["Away_Goals"] = a["Attack_Rating"] * (h["Defense_Rating"] / avg) * (2 - home_advantage) * pen
+    fx["Home_Goals"] = h["Attack_Rating"] * (a["Defense_Rating"] / avg) * HOME_ADVANTAGE * pen
+    fx["Away_Goals"] = a["Attack_Rating"] * (h["Defense_Rating"] / avg) * (2 - HOME_ADVANTAGE) * pen
     return fx[["Home", "Away", "Home_Goals", "Away_Goals"]]
 
 

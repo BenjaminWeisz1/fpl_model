@@ -122,7 +122,7 @@ import pandas as pd
 
 from fpl_model import paths
 from fpl_model.minutes_penalties_cs.build_penalty_predictions import PEN_ATTEMPTS_PER_NPG
-from fpl_model.team_ratings.update_team_ratings import alpha, beta, home_advantage, money_weight
+from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE, alpha, beta, money_weight
 
 # Production clean-sheet definition (build_simulation_features.py:147-150):
 # expected goals conceded = opponent's predicted NPG plus expected penalty
@@ -158,7 +158,7 @@ def md5sum(path):
     return h.hexdigest()
 
 
-# ── Input loading ────────────────────────────────────────────────────
+# Input loading
 
 def load_inputs():
     df = pd.read_csv(MATCH_RESULTS_FILE)
@@ -215,7 +215,7 @@ def check_chronology(df):
     }
 
 
-# ── Verbatim replication of the production loop ─────────────────────
+# Verbatim replication of the production loop
 
 def run_sequential(df, ave_goals, params, prior_map, snapshot_seasons=()):
     """Exact copy of update_team_ratings.py's sequential loop, with the
@@ -386,7 +386,7 @@ def run_sequential_rebalanced(df, ave_goals, params, prior_map,
                     ratings.at[i, "Defense_Rating"] = (
                         (1 - money_w_) * ratings.at[i, "Defense_Rating"] + money_w_ * money_def
                     )
-            # ── Rebalancing step (TEAM_RATINGS_REBALANCING.md) ──
+            # Rebalancing step (TEAM_RATINGS_REBALANCING.md)
             # Newcomers first (post-blend state = pure priors), then
             # league averages over ALL season teams in sorted order,
             # then the rescale. Mirrored bit-for-bit by
@@ -415,7 +415,7 @@ def run_sequential_rebalanced(df, ave_goals, params, prior_map,
             for i in ratings.index:
                 ratings.at[i, "Attack_Rating"] = ratings.at[i, "Attack_Rating"] * k_a
                 ratings.at[i, "Defense_Rating"] = ratings.at[i, "Defense_Rating"] * k_d
-            # ── end rebalancing step ──
+            # end rebalancing step
             if season in snapshot_seasons and season not in snapshots:
                 snap = ratings.copy(deep=True)
                 for team in sorted(season_teams):
@@ -612,7 +612,7 @@ def frozen_predict(val_df, snap, prior_map, ave_goals, params):
     return np.asarray(pred_home, dtype=float), np.asarray(pred_away, dtype=float)
 
 
-# ── Metrics ──────────────────────────────────────────────────────────
+# Metrics
 
 def summarize_predictions(pred_home, pred_away, home_npg, away_npg,
                           home_goals=None, away_goals=None):
@@ -696,7 +696,7 @@ def cs_bin_table(probs, events, n_bins=5):
     return rows
 
 
-# ── Equivalence check ────────────────────────────────────────────────
+# Equivalence check
 
 def equivalence_check(df, prior_map, params, params_are_defaults, run_it=True):
     """Re-run the verbatim loop over the FULL history with the FULL-frame
@@ -748,7 +748,7 @@ def equivalence_check(df, prior_map, params, params_are_defaults, run_it=True):
     }
 
 
-# ── Stored-run comparison ────────────────────────────────────────────
+# Stored-run comparison
 
 def pooled_metric(run, mode, metric, split_keys):
     """Weighted (by n_team_matches) pooled metric over the given splits,
@@ -814,7 +814,7 @@ def do_compare(base, cur, base_label):
     say("  the harness reports deltas only.")
 
 
-# ── Main ─────────────────────────────────────────────────────────────
+# Main
 
 def parse_args():
     p = argparse.ArgumentParser(description="Team ratings out-of-time evaluation harness")
@@ -826,7 +826,7 @@ def parse_args():
     p.add_argument("--beta", type=float, default=None,
                    help="override beta (default: production value)")
     p.add_argument("--home-advantage", type=float, default=None,
-                   help="override home_advantage (default: production value)")
+                   help="override HOME_ADVANTAGE (default: production value)")
     p.add_argument("--money-weight", type=float, default=None,
                    help="override money_weight (default: production value)")
     p.add_argument("--label", default="adhoc", help="run label used for stored artifacts")
@@ -856,7 +856,7 @@ def main():
                                    ("home_advantage", args.home_advantage),
                                    ("money_weight", args.money_weight)) if v is not None}
     params = {"alpha": alpha, "beta": beta,
-              "home_advantage": home_advantage, "money_weight": money_weight}
+              "home_advantage": HOME_ADVANTAGE, "money_weight": money_weight}
     params.update(overrides)
     params_are_defaults = not overrides
     cutoffs = [int(c.strip()) for c in args.cutoffs.split(",") if c.strip()]
@@ -916,7 +916,7 @@ def main():
     say(f"           Clean-sheet LL = exp(-{CS_PEN_GOAL_MULT:.4f} x pred_opponent_NPG) vs actual goals")
     say("           conceded == 0 -- the production definition (build_simulation_features.py).")
 
-    # ── Per-split evaluation ──
+    # Per-split evaluation
     splits = {}
     dumped = []
     pooled = {mode: {"ph": [], "pa": [], "yh": [], "ya": [], "gh": [], "ga": []} for mode in ("frozen", "walk_forward")}
@@ -977,7 +977,7 @@ def main():
         pd.concat(dumped, ignore_index=True).to_csv(args.dump_predictions, index=False)
         say(f"  wrote held-out predictions to {args.dump_predictions}")
 
-    # ── Pooled + reliability bins ──
+    # Pooled + reliability bins
     pooled_sums, pooled_bins = {}, {}
     for mode in ("frozen", "walk_forward"):
         p = pooled[mode]
@@ -1006,7 +1006,7 @@ def main():
             say(f"    {r['bin']:<18s}{r['n']:>7d}{r['pred']:>9.3f}{r['obs']:>9.3f}"
                 f"{r['obs'] - r['pred']:>+9.3f}")
 
-    # ── Assemble run record ──
+    # Assemble run record
     current = {
         "label": args.label,
         "saved_at": datetime.now().isoformat(timespec="seconds"),
@@ -1021,7 +1021,7 @@ def main():
         "pooled": pooled_sums,
     }
 
-    # ── Comparison against a stored run ──
+    # Comparison against a stored run
     compare_label = args.compare
     if compare_label is None and args.label != "baseline" and (OUT_DIR / "baseline.json").exists():
         compare_label = "baseline"
@@ -1034,7 +1034,7 @@ def main():
             say()
             say(f"  (no stored run '{compare_label}' at {cpath} -- nothing to compare)")
 
-    # ── Save artifacts ──
+    # Save artifacts
     if args.save:
         OUT_DIR.mkdir(parents=True, exist_ok=True)
         jpath = OUT_DIR / f"{args.label}.json"

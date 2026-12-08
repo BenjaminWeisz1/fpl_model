@@ -63,7 +63,7 @@ def pct_better(model, base):
 def team_table():
     from research.team_ratings import evaluate_team_ratings_oot as oot
 
-    params = {"alpha": oot.alpha, "beta": oot.beta, "home_advantage": oot.home_advantage,
+    params = {"alpha": oot.alpha, "beta": oot.beta, "home_advantage": oot.HOME_ADVANTAGE,
               "money_weight": oot.money_weight}
     df, prior_map, _ = oot.load_inputs()
     rows, pooled = [], {"m_ll": [], "b_ll": [], "m_ae": [], "b_ae": []}

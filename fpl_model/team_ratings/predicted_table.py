@@ -26,7 +26,7 @@ _DATA = paths.CURRENT
 
 from fpl_model.fetch.team_name_map import to_fbref_name  # noqa: E402
 from fpl_model.league_rates import current_season, mean_npg, penalty_rates  # noqa: E402
-from fpl_model.team_ratings.update_team_ratings import home_advantage  # noqa: E402
+from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE  # noqa: E402
 
 BASE_URL = "https://fantasy.premierleague.com/api"
 OUT_CSV = paths.current_file("predicted_table.csv", root=paths.CURRENT)
@@ -85,8 +85,8 @@ def build():
         table[t].update({"Exp_Points_Remaining": 0.0, "Exp_W": 0.0, "Exp_D": 0.0, "Exp_L": 0.0, "Remaining": 0})
     for home, away in remaining:
         h, a = ratings.loc[home], ratings.loc[away]
-        home_goals = h["Attack_Rating"] * (a["Defense_Rating"] / avg) * home_advantage * pen_factor
-        away_goals = a["Attack_Rating"] * (h["Defense_Rating"] / avg) * (2 - home_advantage) * pen_factor
+        home_goals = h["Attack_Rating"] * (a["Defense_Rating"] / avg) * HOME_ADVANTAGE * pen_factor
+        away_goals = a["Attack_Rating"] * (h["Defense_Rating"] / avg) * (2 - HOME_ADVANTAGE) * pen_factor
         pw, pd_, pl = outcome_probs(home_goals, away_goals)
         for team, w, loss in ((home, pw, pl), (away, pl, pw)):
             row = table[team]

@@ -36,7 +36,7 @@ def cutoff(s):
     return pd.Timestamp({2014: "2014-10-23", 2020: "2020-09-15"}.get(s, f"{s}-08-15"))
 
 
-# ------------------------------------------------------------------ money model
+# money model
 def money_model():
     hm = pd.read_csv(paths.current_file("historical_money.csv", root=CUR), encoding="utf-8-sig")
     for c in ("Wages", "Squad_Value"):
@@ -58,7 +58,7 @@ def priors(base, dv, c):
     return {t: (gf, ga) for t, gf, ga in zip(base["Team"], X @ c["GF"] / 38, X @ c["GA"] / 38)}
 
 
-# ------------------------------------------------------------------ events
+# events
 def tm_tables():
     g = pd.read_csv(RAW / "games.csv.gz", usecols=["game_id", "competition_id", "season", "date", "home_club_id",
                                                    "away_club_id", "home_club_name", "away_club_name"])
@@ -118,9 +118,9 @@ def events(names, lu, mode):
     return pd.DataFrame(rows, columns=["season", "Team", "eff", "dv", "kind"]), skipped
 
 
-# ------------------------------------------------------------------ rating loop (update_team_ratings.main, copied)
+# rating loop (update_team_ratings.main, copied)
 def run_loop(df, prior_map, dates, promoted, hm, coef, ev, weight_scale):
-    alpha, beta, home_advantage, money_weight = utr.alpha, utr.beta, utr.home_advantage, utr.money_weight
+    alpha, beta, home_advantage, money_weight = utr.alpha, utr.beta, utr.HOME_ADVANTAGE, utr.money_weight
     ave_goals = pd.concat([df["Home_NPG"], df["Away_NPG"]]).mean()
     ratings = pd.DataFrame(columns=["Team", "Attack_Rating", "Defense_Rating"])
     current_season = None
@@ -147,7 +147,7 @@ def run_loop(df, prior_map, dates, promoted, hm, coef, ev, weight_scale):
                 money_atk, money_def = prior_map[(season, team)]
                 ratings.loc[len(ratings)] = [team, money_atk, money_def]
 
-        # ---- adjustment hook (§212)
+        # adjustment hook (§212)
         shift = 0.0
         if p0 is not None:
             d = dates[idx]
@@ -163,7 +163,7 @@ def run_loop(df, prior_map, dates, promoted, hm, coef, ev, weight_scale):
                     ratings.loc[m, "Defense_Rating"] = max(FLOOR, ratings.loc[m, "Defense_Rating"].iloc[0] + tgt[1] - done[1])
                     applied[team] = tgt
                     shift = max(shift, abs(tgt[0]), abs(tgt[1]))
-        # ---- end hook
+        # end hook
 
         home, away = row["Home"], row["Away"]
         h_atk = ratings.loc[ratings["Team"] == home, "Attack_Rating"].iloc[0]

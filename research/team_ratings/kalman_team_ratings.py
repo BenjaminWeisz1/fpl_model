@@ -94,7 +94,7 @@ selected TWO ways, both reported:
     quality, using cutoff C's train-only ave_goals -- exactly the
     estimate production could have made at time C), then applied to
     score C. Mirrors §23's rolling-origin discipline.
-beta, money_weight, home_advantage stay at production values
+beta, money_weight, HOME_ADVANTAGE stay at production values
 throughout -- only the four Kalman hyperparameters vary.
 
 PRE-REGISTERED PREDICTION (fixed in this docstring 2026-09-04, BEFORE
@@ -134,7 +134,7 @@ model's limits (the doc's closing note).
 
 Out of scope: joint attack/defense or cross-team covariance (possible
 later refinement if this validates), full EKF/UKP iteration, re-tuning
-beta/money_weight/home_advantage, replacing update_team_ratings.py.
+beta/money_weight/HOME_ADVANTAGE, replacing update_team_ratings.py.
 
 Outputs (data/validation/team_ratings_oot/): kalman_report.txt,
 kalman_summary.json, kalman_grid.csv (301 rows incl. the ES reference).
@@ -152,7 +152,7 @@ from datetime import datetime
 import numpy as np
 import pandas as pd
 
-from fpl_model.team_ratings.update_team_ratings import alpha, beta, home_advantage, money_weight
+from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE, alpha, beta, money_weight
 from research.team_ratings import ratings_fast
 from research.team_ratings.evaluate_team_ratings_oot import OUT_DIR, load_inputs, summarize_predictions
 from research.team_ratings.ratings_fast import fast_run, frozen_predict_fast
@@ -179,7 +179,7 @@ def say(line=""):
     _REPORT_LINES.append(line)
 
 
-# ── The Kalman engine ────────────────────────────────────────────────
+# The Kalman engine
 
 def _kf_update(x1, P1, x2, P2, lam, num, r_scale):
     """One diagonal Kalman update step. Observation num (count scale)
@@ -322,7 +322,7 @@ def es_calibrated_reference(alpha_, ave_full, say=None):
     return ref
 
 
-# ── Correctness: the doc's validation point 1 ───────────────────────
+# Correctness: the doc's validation point 1
 
 def reduction_check(prod, prior_map, df, ave_full, es_ref, say):
     """STEP 0. (1) Analytic derivation printed; (2) hand-checked toy:
@@ -412,7 +412,7 @@ def reduction_check(prod, prior_map, df, ave_full, es_ref, say):
     return ok
 
 
-# ── Evaluation ───────────────────────────────────────────────────────
+# Evaluation
 
 def build_season_teams(df):
     seasons = [int(s) for s in sorted(df["Season"].unique())]
@@ -576,7 +576,7 @@ def main():
     t0 = time.perf_counter()
     df, prior_map, data_meta = load_inputs()
     prod = {"alpha": alpha, "beta": beta,
-            "home_advantage": home_advantage, "money_weight": money_weight}
+            "home_advantage": HOME_ADVANTAGE, "money_weight": money_weight}
     ave_full = float(pd.concat([df["Home_NPG"], df["Away_NPG"]]).mean())
     df = add_match_indices(df)
     ctx = build_context(df)
@@ -591,7 +591,7 @@ def main():
         f"money_priors {data_meta['money_priors']['rows']} rows")
     say(f"  cutoffs: {list(CUTOFFS)} (rolling origin, same as §20-§23)")
     say(f"  fixed at production: {fmt_params(prod)}, "
-        f"home_advantage={home_advantage:.9f}")
+        f"home_advantage={HOME_ADVANTAGE:.9f}")
     say("  state under test: per team per side, log-rating x and variance P;")
     say("    per-match Kalman gain replaces the fixed-alpha multiplicative")
     say("    update entirely; money blend at season boundaries kept (rate")
@@ -620,7 +620,7 @@ def main():
     say("otherwise (incl. flattery-only). Four nulls in a row would be a")
     say("convergent signal about the data's ceiling -- real information.")
 
-    # ── STEP 0: correctness before any comparison ───────────────────
+    # STEP 0: correctness before any comparison
     say()
     es_ref = es_calibrated_reference(alpha, ave_full, say)
     if not reduction_check(prod, prior_map, df, ave_full, es_ref, say):
@@ -629,7 +629,7 @@ def main():
         say("  below would be trustworthy).")
         return 1
 
-    # ── STEP 1: guard + baseline ────────────────────────────────────
+    # STEP 1: guard + baseline
     say()
     say("-" * 60)
     say("STEP 1: VERIFICATION GUARD (incumbent engine) + BASELINE, TIERED")
@@ -687,7 +687,7 @@ def main():
             say("  cross-check vs stored baseline.json: SKIPPED "
                 "(match_results.csv changed since that run)")
 
-    # ── STEP 2: global grid (the ceiling) ───────────────────────────
+    # STEP 2: global grid (the ceiling)
     say()
     say("-" * 60)
     say("STEP 2: GLOBAL GRID (300 combinations -- the CEILING; selection on")
@@ -742,7 +742,7 @@ def main():
     say(f"  combinations beating the incumbent on pooled frozen: "
         f"{n_beat}/{len(rows)}")
 
-    # ── STEP 3: no-leakage selection (the decision number) ─────────
+    # STEP 3: no-leakage selection (the decision number)
     say()
     say("-" * 60)
     say("STEP 3: NO-LEAKAGE SELECTION -- per cutoff, hyperparameters chosen")
@@ -807,7 +807,7 @@ def main():
             f"({d_w:+.4f}) | MAE {bf['mae']:.4f} -> {vf['mae']:.4f} | CS LL "
             f"{bf['cs_ll']:.4f} -> {vf['cs_ll']:.4f} (n={bf['n_matches']})")
 
-    # ── STEP 4: flattery check + locus summary ──────────────────────
+    # STEP 4: flattery check + locus summary
     say()
     say("-" * 60)
     say("STEP 4: FLATTERY CHECK (global winner, no-leakage PRIMARY) + LOCUS")
@@ -837,7 +837,7 @@ def main():
         say(f"  locus: early {e_b:.4f} -> {e_s:.4f} "
             f"({e_s - e_b:+.4f}) | late: no held-out matches")
 
-    # ── STEP 5: scorecard + verdict ─────────────────────────────────
+    # STEP 5: scorecard + verdict
     say()
     say("-" * 60)
     say("SCORECARD vs PRE-REGISTERED PREDICTION")
@@ -888,7 +888,7 @@ def main():
     say("  adoption is a separate review decision. Shipping candidate")
     say("  hyperparameters if adopted: the no-leakage selections above.")
 
-    # ── Artifacts ───────────────────────────────────────────────────
+    # Artifacts
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     grid_rows = rows + [{"q_within": es_ref["q_within"],
                          "q_boundary": es_ref["q_boundary"],

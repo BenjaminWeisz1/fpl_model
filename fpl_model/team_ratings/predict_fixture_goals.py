@@ -14,7 +14,7 @@ from fpl_model import paths
 from fpl_model.forecast_horizon import HORIZON as NEXT_N_ROUNDS  # set in one place
 from fpl_model.league_rates import current_season, mean_npg
 from fpl_model.team_ratings.get_next_round import get_next_round
-from fpl_model.team_ratings.update_team_ratings import home_advantage
+from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE
 
 _DATA = paths.CURRENT
 
@@ -24,7 +24,7 @@ TEAM_RATINGS_FILE = paths.current_file("team_ratings_current.csv", root=paths.CU
 OUT_FILE = paths.current_file("fixture_goal_predictions.csv", root=paths.CURRENT)
 
 CURRENT_SEASON = current_season()
-AVG_CONCEDED = mean_npg()
+LEAGUE_MEAN_NPG = mean_npg()
 
 
 def main():
@@ -53,8 +53,8 @@ def main():
         a_atk = rating_lookup[away]["Attack_Rating"]
         a_def = rating_lookup[away]["Defense_Rating"]
 
-        pred_home_goals = h_atk * (a_def / AVG_CONCEDED) * home_advantage
-        pred_away_goals = a_atk * (h_def / AVG_CONCEDED) * (2 - home_advantage)
+        pred_home_goals = h_atk * (a_def / LEAGUE_MEAN_NPG) * HOME_ADVANTAGE
+        pred_away_goals = a_atk * (h_def / LEAGUE_MEAN_NPG) * (2 - HOME_ADVANTAGE)
 
         rows.append({
             "MatchID": row["MatchID"], "Round": row["Round"],

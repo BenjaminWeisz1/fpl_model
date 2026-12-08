@@ -36,7 +36,7 @@ _ROOT = paths.ROOT
 _DATA = paths.CURRENT
 _IMAGES = paths.IMAGES / "fdr"
 
-from fpl_model.team_ratings.predict_fixture_goals import AVG_CONCEDED, home_advantage  # noqa: E402
+from fpl_model.team_ratings.predict_fixture_goals import HOME_ADVANTAGE, LEAGUE_MEAN_NPG  # noqa: E402
 
 BASE_URL = "https://fantasy.premierleague.com/api"
 WEEKS = 8
@@ -86,9 +86,9 @@ def build_difficulty(codes):
     attack, defence = ratings["Attack_Rating"].mean(), ratings["Defense_Rating"].mean()
     rows = []
     for row in ratings.itertuples():
-        for venue, own, theirs in (("H", home_advantage, 2 - home_advantage), ("A", 2 - home_advantage, home_advantage)):
-            scored = attack * (row.Defense_Rating / AVG_CONCEDED) * own
-            conceded = row.Attack_Rating * (defence / AVG_CONCEDED) * theirs
+        for venue, own, theirs in (("H", HOME_ADVANTAGE, 2 - HOME_ADVANTAGE), ("A", 2 - HOME_ADVANTAGE, HOME_ADVANTAGE)):
+            scored = attack * (row.Defense_Rating / LEAGUE_MEAN_NPG) * own
+            conceded = row.Attack_Rating * (defence / LEAGUE_MEAN_NPG) * theirs
             rows.append({"Opponent": row.Code, "Venue": venue, "Goals_For": scored, "Goals_Against": conceded,
                          "Goal_Diff": scored - conceded})
     table = pd.DataFrame(rows)

@@ -48,7 +48,7 @@ after every match:
 ```
 alpha = 0.045          # smoothing weight per match
 beta = 0.8             # weight of NPxG_Adj in the match target; 1 - beta goes to non-penalty goals
-home_advantage ≈ 1.084 # multiplicative factor on the home side's expected goals; the away side gets 2 - it
+HOME_ADVANTAGE ≈ 1.084 # multiplicative factor on the home side's expected goals; the away side gets 2 - it
 money_weight = 0.3     # weight of the money prior when blended in at each season start
 ```
 

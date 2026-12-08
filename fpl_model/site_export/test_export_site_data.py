@@ -193,7 +193,7 @@ class ProductionRatingsTests(unittest.TestCase):
         """Undo the opponent and venue in fixture_goal_predictions.csv: what is left is the team's NPG v an
         average opponent at a neutral venue, which must equal team_att90 / attempts per NPG."""
         from fpl_model.league_rates import mean_npg
-        from fpl_model.team_ratings.update_team_ratings import home_advantage
+        from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE
         attempts, _ = e.penalty_rates()
         defence = e.read("team_ratings_current.csv").set_index("Team")["Defense_Rating"]
         pc = e.read("players_current.csv")
@@ -201,8 +201,8 @@ class ProductionRatingsTests(unittest.TestCase):
         att90 = {p["team"]: p["team_att90"] for p in self.players.values()}
         fixtures = e.read("fixture_goal_predictions.csv")
         for f in fixtures.itertuples():
-            for team, opp, npg, venue in ((f.Home, f.Away, f.Home_Pred_NPG, home_advantage),
-                                          (f.Away, f.Home, f.Away_Pred_NPG, 2 - home_advantage)):
+            for team, opp, npg, venue in ((f.Home, f.Away, f.Home_Pred_NPG, HOME_ADVANTAGE),
+                                          (f.Away, f.Home, f.Away_Pred_NPG, 2 - HOME_ADVANTAGE)):
                 neutral = npg / (defence[opp] / mean_npg()) / venue
                 self.assertAlmostEqual(att90[short[team]], neutral * attempts, places=4)
 
@@ -254,7 +254,7 @@ class ProductionTeamsTests(unittest.TestCase):
 
     def test_strength_is_an_average_team_v_the_opponent(self):
         """gf/ga follow the fixture ticker's formula: an average team's goals v that opponent at that venue."""
-        from fpl_model.team_ratings.predict_fixture_goals import AVG_CONCEDED, home_advantage
+        from fpl_model.team_ratings.predict_fixture_goals import HOME_ADVANTAGE, LEAGUE_MEAN_NPG
         ratings = e.read("team_ratings_current.csv")
         ratings["Code"] = ratings["Team"].map(self.short)
         attack, defence = ratings["Attack_Rating"].mean(), ratings["Defense_Rating"].mean()
@@ -263,9 +263,9 @@ class ProductionTeamsTests(unittest.TestCase):
             for games in t["weeks"]:
                 for f in games:
                     opp = by_code.loc[f["opp"]]
-                    own = home_advantage if f["venue"] == "H" else 2 - home_advantage
-                    self.assertAlmostEqual(f["gf"], attack * opp.Defense_Rating / AVG_CONCEDED * own, places=3)
-                    self.assertAlmostEqual(f["ga"], opp.Attack_Rating * defence / AVG_CONCEDED * (2 - own), places=3)
+                    own = HOME_ADVANTAGE if f["venue"] == "H" else 2 - HOME_ADVANTAGE
+                    self.assertAlmostEqual(f["gf"], attack * opp.Defense_Rating / LEAGUE_MEAN_NPG * own, places=3)
+                    self.assertAlmostEqual(f["ga"], opp.Attack_Rating * defence / LEAGUE_MEAN_NPG * (2 - own), places=3)
 
     def test_schedule_matches_the_forecast(self):
         """Every team-fixture in the window, and only those, as in fixture_goal_predictions.csv."""

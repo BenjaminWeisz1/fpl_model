@@ -20,7 +20,7 @@ import numpy as np
 import pandas as pd
 
 from fpl_model import paths
-from fpl_model.team_ratings.update_team_ratings import alpha, beta, home_advantage, money_weight
+from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE, alpha, beta, money_weight
 from research.team_ratings.evaluate_team_ratings_oot import CS_PEN_GOAL_MULT, load_inputs
 from research.team_ratings.kalman_team_ratings import add_match_indices, kalman_run
 from research.team_ratings.ratings_fast import fast_run, frozen_predict_fast
@@ -174,7 +174,7 @@ def run_arms(df, prior_map, cutoffs, target, mw, name):
             yh, ya = (val["Home_Goals"].values.astype(float),
                       val["Away_Goals"].values.astype(float))
         else:
-            ha, mult, cs_mult = home_advantage, 1.0, CS_PEN_GOAL_MULT
+            ha, mult, cs_mult = HOME_ADVANTAGE, 1.0, CS_PEN_GOAL_MULT
             yh, ya = (val["Home_NPG"].values.astype(float),
                       val["Away_NPG"].values.astype(float))
         gh = val["Home_Goals"].values.astype(float)

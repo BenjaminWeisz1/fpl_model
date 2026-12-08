@@ -42,7 +42,7 @@ TM_TO_PROJECT = {
     "West Bromwich Albion": "West Brom", "West Ham United": "West Ham", "Wolverhampton Wanderers": "Wolves"}
 
 
-# ---------------------------------------------------------------- data
+# data
 def build_table():
     g = pd.read_csv(RAW / "games.csv.gz", usecols=["game_id", "competition_id", "season", "date", "home_club_id",
                                                    "away_club_id", "home_club_goals", "away_club_goals",
@@ -80,7 +80,7 @@ def build_table():
     return t
 
 
-# ---------------------------------------------------------------- arms
+# arms
 def level(t, comp, s):
     """League goals per team-match over its three previous seasons."""
     d = t[(t["competition_id"] == comp) & t["season"].between(s - 3, s - 1)]
@@ -158,7 +158,7 @@ def score(d, arms):
     return out
 
 
-# ---------------------------------------------------------------- stage 2
+# stage 2
 def stage2(p, arm):
     from fpl_model.team_ratings import update_team_ratings as utr
     prod = pd.read_csv(paths.current_file("money_priors_by_season.csv", root=CUR))
