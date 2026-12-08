@@ -7,17 +7,17 @@ and used to forecast non-penalty goals in upcoming fixtures.
 ## Accuracy
 
 <!-- accuracy:start (tools/accuracy_report.py) -->
-*Computed 2026-12-04 by `tools/accuracy_report.py`.*
+*Computed 2026-12-07 by `tools/accuracy_report.py`.*
 
-| Held-out season | Matches | MAE, model | MAE, baseline | Log loss better than baseline by |
-|---|---|---|---|---|
-| 2023/24 | 380 | 0.919 | 1.003 | 11.0% |
-| 2024/25 | 380 | 0.904 | 0.956 | 6.5% |
-| 2025/26 | 380 | 0.869 | 0.908 | 2.9% |
-| 2026/27 (to date) | 130 | 0.914 | 0.956 | 4.4% |
-| All four | 1270 | 0.899 | 0.955 | 6.5% |
+| Held-out season | Matches | Log loss, model | Log loss, baseline | Better by | MAE, model | MAE, baseline |
+|---|---|---|---|---|---|---|
+| 2023/24 | 380 | 1.4831 | 1.5825 | 6.3% | 0.919 | 1.003 |
+| 2024/25 | 380 | 1.4462 | 1.5073 | 4.1% | 0.904 | 0.956 |
+| 2025/26 | 380 | 1.4053 | 1.4333 | 2.0% | 0.869 | 0.908 |
+| 2026/27 (to date) | 130 | 1.4293 | 1.4710 | 2.8% | 0.914 | 0.956 |
+| All four | 1270 | 1.4433 | 1.5040 | 4.0% | 0.899 | 0.955 |
 
-Non-penalty goals per team-match. Each season is predicted match by match from earlier results only, as the weekly pipeline runs. Baseline: every team at the earlier seasons' average home or away goals. Log loss is the Poisson log loss of the goal counts. The model's four settings (smoothing, xG weight, home advantage, money weight) are today's and were chosen with these seasons available, so the gain is a little flattering.
+Non-penalty goals per team-match. Each season is predicted match by match from earlier results only, as the weekly pipeline runs. Baseline: every team at the earlier seasons' average home or away goals. Log loss, the measure the model is judged by, is the Poisson log loss of the goal counts per team-match (lower is better); it scores the whole predicted distribution of goals, which clean-sheet chances come from. MAE, the average miss in goals, is shown because it is easier to picture. The model's four settings (smoothing, xG weight, home advantage, money weight) are today's and were chosen with these seasons available, so the gain is a little flattering.
 <!-- accuracy:end -->
 
 ## Production scripts

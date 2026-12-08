@@ -17,6 +17,7 @@ Refresh at season end and after a model change, not weekly (held-out scores bare
 
     python -u -X utf8 tools/accuracy_report.py            # print the tables
     python -u -X utf8 tools/accuracy_report.py --write    # also replace each README's block between its markers
+    python -u -X utf8 tools/accuracy_report.py --write --only team   # one table only
 
 The defcon numbers are as fresh as the last part 1 (or defcon run).
 """
@@ -31,6 +32,7 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+from scipy.special import gammaln
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:  # run as a script from anywhere
@@ -56,7 +58,7 @@ def pct_better(model, base):
     return f"{(1 - model / base) * 100:.1f}%"
 
 
-# ── Team ratings ──────────────────────────────────────────────────────────────
+# Team ratings
 
 def team_table():
     from research.team_ratings import evaluate_team_ratings_oot as oot
@@ -74,8 +76,10 @@ def team_table():
         base = np.concatenate([np.full(len(val), train["Home_NPG"].mean()),
                                np.full(len(val), train["Away_NPG"].mean())])
         act = np.concatenate([val["Home_NPG"], val["Away_NPG"]]).astype(float)
-        m_ll = pred - act * np.log(np.maximum(pred, 1e-9))     # Poisson log loss, constant term dropped
-        b_ll = base - act * np.log(base)
+        # Full Poisson log loss, ln(actual!) included: dropping it leaves differences unchanged but makes the
+        # "better by" percentage, a ratio, depend on that missing term.
+        m_ll = pred - act * np.log(np.maximum(pred, 1e-9)) + gammaln(act + 1)
+        b_ll = base - act * np.log(base) + gammaln(act + 1)
         m_ae, b_ae = np.abs(pred - act), np.abs(base - act)
         for k, v in (("m_ll", m_ll), ("b_ll", b_ll), ("m_ae", m_ae), ("b_ae", b_ae)):
             pooled[k].append(v)
@@ -84,19 +88,21 @@ def team_table():
     p = {k: np.concatenate(v) for k, v in pooled.items()}
     rows.append(("All four", len(p["m_ae"]) // 2, p["m_ae"].mean(), p["b_ae"].mean(),
                  p["m_ll"].mean(), p["b_ll"].mean()))
-    lines = ["| Held-out season | Matches | MAE, model | MAE, baseline | Log loss better than baseline by |",
-             "|---|---|---|---|---|"]
+    lines = ["| Held-out season | Matches | Log loss, model | Log loss, baseline | Better by | MAE, model | MAE, baseline |",
+             "|---|---|---|---|---|---|---|"]
     for name, n, mae_m, mae_b, ll_m, ll_b in rows:
-        lines.append(f"| {name} | {n} | {mae_m:.3f} | {mae_b:.3f} | {pct_better(ll_m, ll_b)} |")
+        lines.append(f"| {name} | {n} | {ll_m:.4f} | {ll_b:.4f} | {pct_better(ll_m, ll_b)} | {mae_m:.3f} | {mae_b:.3f} |")
     note = ("Non-penalty goals per team-match. Each season is predicted match by match from earlier results only, as "
             "the weekly pipeline runs. Baseline: every team at the earlier seasons' average home or away goals. Log "
-            "loss is the Poisson log loss of the goal counts. The model's four settings (smoothing, xG weight, home "
-            "advantage, money weight) are today's and were chosen with these seasons available, so the gain is a "
-            "little flattering.")
+            "loss, the measure the model is judged by, is the Poisson log loss of the goal counts per team-match "
+            "(lower is better); it scores the whole predicted distribution of goals, which clean-sheet chances come "
+            "from. MAE, the average miss in goals, is shown because it is easier to picture. The model's four settings "
+            "(smoothing, xG weight, home advantage, money weight) are today's and were chosen with these seasons "
+            "available, so the gain is a little flattering.")
     return lines, note
 
 
-# ── Goal/assist ratings ───────────────────────────────────────────────────────
+# Goal/assist ratings
 
 def player_table(log_path=None):
     if log_path is None:
@@ -127,7 +133,7 @@ def player_table(log_path=None):
     return lines, note
 
 
-# ── Defcon ────────────────────────────────────────────────────────────────────
+# Defcon
 
 def defcon_table():
     src = paths.VALIDATION / "accuracy" / "defcon_oot.json"
@@ -158,7 +164,7 @@ def defcon_table():
     return lines, note
 
 
-# ── README blocks ─────────────────────────────────────────────────────────────
+# README blocks
 
 def block(lines, note):
     return "\n".join([START, f"*Computed {date.today().isoformat()} by `tools/accuracy_report.py`.*", "",
@@ -182,9 +188,11 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--write", action="store_true", help="replace the accuracy block in each README")
     ap.add_argument("--prematch-log", type=Path, help="reuse an existing GOAL_MODEL_PREMATCH_LOG file")
+    ap.add_argument("--only", choices=sorted(READMES), action="append",
+                    help="build only this table (repeatable); default all three")
     args = ap.parse_args()
-    blocks = {"team": block(*team_table()), "player": block(*player_table(args.prematch_log)),
-              "defcon": block(*defcon_table())}
+    builders = {"team": team_table, "player": lambda: player_table(args.prematch_log), "defcon": defcon_table}
+    blocks = {key: block(*builders[key]()) for key in builders if not args.only or key in args.only}
     for key, text in blocks.items():
         print(f"\n== {READMES[key].relative_to(paths.ROOT).as_posix()}\n{text}")
         if args.write:
