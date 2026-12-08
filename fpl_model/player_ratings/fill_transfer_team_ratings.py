@@ -1,93 +1,59 @@
-"""
-Fills in Team_Attack_Rating for new rows in transfers.csv:
-  - Season == 2026 rows: uses team_ratings_preseason_2026.csv (the blended
-    pre-season rating)
-  - Season == 2025 rows (mid-season debuts): uses the team's rating from
-    team_ratings_current.csv -- this is the END of 2025/26,
-    an approximation for "their team's rating at the point they debuted"
-    since per-round historical snapshots aren't readily available. Flag
-    this with the user if precision matters more than this.
+"""Fill blank Team_Attack_Rating cells in transfers.csv: a manual helper, not a pipeline stage.
 
-transfers.csv doesn't store Team directly -- it's looked up from
-players_current.csv by Player name first.
+Run it after adding arrivals to data/current/manual/transfers.csv. A player's team comes from players_current.csv.
+Rows for the current season take that season's preseason rating (team_ratings_preseason_<season>.csv). Rows for any
+other season are listed for filling by hand: the current ratings no longer describe an earlier season's team. Cells
+already filled are never changed, so it is safe to rerun. Only the filled cells change: the file is edited as text,
+never round-tripped through typed columns.
 
-Only fills BLANK Team_Attack_Rating cells -- leaves any already-populated
-values untouched, so this is safe to re-run as you add more players.
-
-Run locally:
     python -m fpl_model.player_ratings.fill_transfer_team_ratings
 """
 
 import pandas as pd
 
 from fpl_model import paths
-
-TRANSFERS_FILE = paths.current_file("transfers.csv", root=paths.CURRENT)
-TRANSFERS_PLAYER_COL = "Player"
-TRANSFERS_SEASON_COL = "Season"
-
-CURRENT_PLAYERS_FILE = paths.current_file("players_current.csv", root=paths.CURRENT)
-CURRENT_PLAYERS_NAME_COL = "Player"
-CURRENT_PLAYERS_TEAM_COL = "Team"
-
-PRESEASON_FILE = paths.current_file("team_ratings_preseason_2026.csv", root=paths.CURRENT)
-PRESEASON_TEAM_COL = "Team"
-PRESEASON_ATTACK_COL = "Attack_Rating"
-
-CURRENT_FILE = paths.current_file("team_ratings_current.csv", root=paths.CURRENT)
-CURRENT_TEAM_COL = "Team"
-CURRENT_ATTACK_COL = "Attack_Rating"
+from fpl_model.atomic_write import to_csv_atomic
+from fpl_model.league_rates import current_season
 
 
 def main():
-    transfers = pd.read_csv(TRANSFERS_FILE, encoding="utf-8-sig")
-    players_current = pd.read_csv(CURRENT_PLAYERS_FILE, encoding="utf-8-sig")
-    preseason = pd.read_csv(PRESEASON_FILE)
-    current = pd.read_csv(CURRENT_FILE)
+    """Fill the blank cells and rewrite transfers.csv, listing the rows it could not fill."""
+    season_now = current_season()
+    transfers_file = paths.current_file("transfers.csv", root=paths.CURRENT)
+    preseason_file = paths.current_file(f"team_ratings_preseason_{season_now}.csv", root=paths.CURRENT)
+    transfers = pd.read_csv(transfers_file, encoding="utf-8-sig", dtype=str, keep_default_na=False)
+    players_current = pd.read_csv(paths.current_file("players_current.csv", root=paths.CURRENT), encoding="utf-8-sig")
+    preseason = pd.read_csv(preseason_file, encoding="utf-8-sig")
 
-    player_team_lookup = dict(zip(players_current[CURRENT_PLAYERS_NAME_COL],
-                                   players_current[CURRENT_PLAYERS_TEAM_COL]))
-    preseason_lookup = dict(zip(preseason[PRESEASON_TEAM_COL], preseason[PRESEASON_ATTACK_COL]))
-    current_lookup = dict(zip(current[CURRENT_TEAM_COL], current[CURRENT_ATTACK_COL]))
+    team_of = dict(zip(players_current["Player"], players_current["Team"]))
+    preseason_attack = dict(zip(preseason["Team"], preseason["Attack_Rating"]))
 
-    to_fill = transfers["Team_Attack_Rating"].isna()
-    print(f"{to_fill.sum()} rows need Team_Attack_Rating filled in")
+    to_fill = transfers["Team_Attack_Rating"].str.strip() == ""
+    print(f"{int(to_fill.sum())} rows need Team_Attack_Rating filled in")
 
-    filled_2026, filled_2025, missing = 0, 0, []
-
+    filled, missing = 0, []
     for idx in transfers[to_fill].index:
-        season = transfers.at[idx, TRANSFERS_SEASON_COL]
-        player = transfers.at[idx, TRANSFERS_PLAYER_COL]
-
-        team = player_team_lookup.get(player)
+        player, season = transfers.at[idx, "Player"], transfers.at[idx, "Season"]
+        team = team_of.get(player)
         if team is None:
             missing.append((player, None, season, "player not found in players_current.csv"))
-            continue
-
-        if season == 2026:
-            if team in preseason_lookup:
-                transfers.at[idx, "Team_Attack_Rating"] = preseason_lookup[team]
-                filled_2026 += 1
-            else:
-                missing.append((player, team, season, "team not in preseason file"))
-        elif season == 2025:
-            if team in current_lookup:
-                transfers.at[idx, "Team_Attack_Rating"] = current_lookup[team]
-                filled_2025 += 1
-            else:
-                missing.append((player, team, season, "team not in current-ratings file"))
+        elif season != str(season_now):
+            missing.append((player, team, season, f"not the current season ({season_now}): fill by hand"))
+        elif team not in preseason_attack:
+            missing.append((player, team, season, f"team not in {preseason_file.name}"))
         else:
-            missing.append((player, team, season, f"unexpected season {season}"))
+            transfers.at[idx, "Team_Attack_Rating"] = repr(float(preseason_attack[team]))
+            filled += 1
 
-    print(f"Filled {filled_2026} rows from preseason 2026 ratings")
-    print(f"Filled {filled_2025} rows from end-of-2025/26 ratings (approximation, see note above)")
+    print(f"Filled {filled} rows from {preseason_file.name}")
     if missing:
         print(f"\n{len(missing)} rows could NOT be filled -- check player/team-name spelling:")
         for player, team, season, reason in missing:
             print(f"  {player} ({team}, season {season}): {reason}")
 
-    transfers.to_csv(TRANSFERS_FILE, index=False, encoding="utf-8-sig")
-    print(f"\nUpdated {TRANSFERS_FILE} in place.")
+    if filled:
+        to_csv_atomic(transfers, transfers_file, index=False, encoding="utf-8-sig")
+        print(f"\nUpdated {transfers_file} in place.")
 
 
 if __name__ == "__main__":
