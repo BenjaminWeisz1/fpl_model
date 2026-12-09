@@ -82,6 +82,45 @@ class JobTests(unittest.TestCase):
         self.assertEqual(job.status()["partial"], 0)
         self.assertEqual(job.plans_page(), solver_jobs.FOLDER / "plans.html")
 
+    def test_stopped_run_keeps_its_solved_plans(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            for k in (1, 2):
+                (folder / "partial" / str(k)).mkdir(parents=True)
+                (folder / "partial" / str(k) / "solver_summary.json").write_text(
+                    json.dumps({"plans": [{"plan": n} for n in range(1, k + 1)], "plans_expected": 3}), encoding="utf-8")
+            job = solver_jobs.Job()
+            job.state = {"status": "running", "started": 1.0, "plans": 3, "partial": 1, "lines": [], "stopped": "cancelled"}
+            ok = subprocess.CompletedProcess([], 0, "", "")
+            with patch.object(solver_jobs, "FOLDER", folder), patch.object(solver_jobs.subprocess, "run", return_value=ok):
+                job._stopped()
+            summary = json.loads((folder / "partial/2/solver_summary.json").read_text(encoding="utf-8"))
+            self.assertNotIn("plans_expected", summary)  # replayed without loading columns
+            self.assertEqual((job.status()["status"], job.status()["partial"]), ("stopped", 2))
+            self.assertEqual(job.plans_page(), folder / "partial/2/plans.html")
+
+    def test_failed_run_keeps_its_solved_plans(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            (folder / "partial" / "1").mkdir(parents=True)
+            (folder / "partial" / "1" / "solver_summary.json").write_text(
+                json.dumps({"plans": [{"plan": 1}], "plans_expected": 3}), encoding="utf-8")
+            job = solver_jobs.Job()
+            job.state = {"status": "running", "started": 1.0, "plans": 3, "partial": 1, "lines": []}
+            ok = subprocess.CompletedProcess([], 0, "", "")
+            with patch.object(solver_jobs, "FOLDER", folder), patch.object(solver_jobs.subprocess, "run", return_value=ok):
+                job._failed("The plans failed the replay check:\nx")
+            self.assertEqual((job.status()["status"], job.status()["partial"]), ("failed", 1))
+            self.assertEqual(job.plans_page(), folder / "partial/1/plans.html")
+
+    def test_stop_before_any_plan_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            job = solver_jobs.Job()
+            job.state = {"status": "running", "started": 1.0, "plans": 3, "partial": 0, "lines": [], "stopped": "cancelled"}
+            with patch.object(solver_jobs, "FOLDER", Path(tmp)):
+                job._stopped()
+            self.assertEqual(job.status()["status"], "failed")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -23,6 +23,7 @@
   const hold = [], avoid = [], moves = [];
   let polling = null;
   let shownPartial = -1;  // the number of finished plans on screen during a run (-1: none drawn yet)
+  let following = false;  // a run started, or seen running, since this page opened; the page opens blank otherwise
 
   const player = (id) => state.players.find((p) => p.id === id);
   const label = (p) => `${p.name} (${p.team} ${p.pos})`;
@@ -179,6 +180,7 @@
     if (!result.ok) { notice("s-run-msg", result.message); return; }
     $("s-result").hidden = true;
     shownPartial = -1;
+    following = true;
     poll();
     setTimeout(() => $("s-progress").scrollIntoView({ behavior: "smooth", block: "start" }), 300);
   }
@@ -193,6 +195,8 @@
 
   function drawJob(job) {
     const running = job.status === "running";
+    if (running) following = true;
+    if (!following) return;
     $("s-run").disabled = running || !loaded;
     $("s-progress").hidden = job.status === "idle";
     if (job.status === "idle") return;
@@ -201,13 +205,15 @@
       ? `<b>Solving</b> (${esc(job.mode)}, ${job.horizon} week${job.horizon === 1 ? "" : "s"}, ${job.plans} plan${job.plans === 1 ? "" : "s"}): ` +
         `${esc(job.progress || "")} · ${clock(job.elapsed_s || 0)} <span class="label">(stopped at ${clock(job.limit_s)})</span>`
       : job.status === "done" ? `<b>Done</b> in ${clock(job.elapsed_s)}: the plans below passed the replay check.`
+      : job.status === "stopped" ? `<b>Stopped</b> after ${clock(job.elapsed_s || 0)}: the ${job.partial === 1 ? "plan" : `${job.partial} plans`} ` +
+        `solved before it stopped, replay-checked.`
       : `<b>Failed</b> after ${clock(job.elapsed_s || 0)}.`;
     $("s-bar").style.width = `${(running ? share : 1) * 100}%`;
-    $("s-bar").className = `s-bar ${job.status}`;
+    $("s-bar").className = `s-bar ${job.status === "stopped" ? "done" : job.status}`;
     $("s-cancel").hidden = !running;
-    $("s-log").textContent = (job.lines || []).join("\n");
     notice("s-run-msg", job.status === "failed" ? job.message : "");
     if (job.status === "done") { shownPartial = -1; showResult(job.last); }
+    else if (job.status === "stopped" || (job.status === "failed" && job.partial)) { shownPartial = -1; showStopped(job); }
     else if (running) showPartial(job);
     else if (shownPartial >= 0) { shownPartial = -1; $("s-result").hidden = true; }
   }
@@ -244,6 +250,14 @@
     };
     frame.src = `/solver/plans?t=${Date.now()}`;
     frame.hidden = false;
+  }
+
+  function showStopped(job) {
+    $("s-result-head").textContent = `${job.mode[0].toUpperCase()}${job.mode.slice(1)} solve, ${job.horizon} week${job.horizon === 1 ? "" : "s"}: ` +
+      `${job.partial} of ${job.plans} plan${job.plans === 1 ? "" : "s"}, ${job.status === "stopped" ? "stopped" : "failed"} before the rest were solved.`;
+    $("s-waiting").hidden = true;
+    loadPlans();
+    $("s-result").hidden = false;
   }
 
   function showResult(last) {
@@ -290,8 +304,7 @@
     drawSource(); drawChips(); drawMode(); drawMoves();
     drawChosen($("s-hold"), hold); drawChosen($("s-avoid"), avoid);
     $("s-context").textContent = `Next deadline: GW${state.gws[0]}. Projections from the latest part 2.`;
-    showResult(state.last);
-    poll();  // a solve may already be running (e.g. after a page reload)
+    poll();  // a solve may already be running (e.g. after a page reload); a finished one is not shown
   }
   start();
 })();

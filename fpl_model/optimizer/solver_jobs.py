@@ -8,7 +8,10 @@ replay-checked ones. Each run replaces the folder's plans. The page polls status
 Plans are shown as they finish: run_optimizer.py --partial writes partial/<k>/ after plan k and says so with a
 [plan-ready] line; the job replays that folder in the background (newest only, one at a time) and, once it passes,
 status() reports "partial": k and plans_page() serves its plans.html, whose unfinished plans are loading columns.
-The final replay of the whole folder replaces it when the run is done.
+The final replay of the whole folder replaces it when the run is done. A run stopped (cancelled or at its time limit)
+after k plans keeps them: the newest partial folder is replayed once more without its loading columns, and status()
+reports "stopped" with "partial": k. A run that fails after k plans (a solver error, or the final replay check) keeps
+them the same way: "failed" with "partial": k and plans_page() serving them.
 """
 import json
 import re
@@ -162,11 +165,51 @@ class Job:
                     self.partial_html = folder / "plans.html"
 
     def plans_page(self):
-        """The plans.html to show: the newest checked partial one while a run is going, else the folder's."""
+        """The plans.html to show: the newest checked partial one while a run is going or after it was stopped, else
+        the folder's."""
         with self.lock:
-            if self.state["status"] == "running" and self.partial_html:
+            if self.state["status"] in ("running", "stopped", "failed") and self.partial_html:
                 return self.partial_html
         return FOLDER / "plans.html"
+
+    def _keep_partial(self):
+        """After a stop: replay the newest partial folder as a finished set (no loading columns); returns the number of
+        plans kept, 0 if there are none or they fail the check."""
+        for _ in range(600):  # let a partial replay still running finish first; it writes into the same folders
+            with self.lock:
+                if not self._replaying:
+                    break
+            time.sleep(0.1)
+        folders = sorted((f for f in (FOLDER / "partial").glob("*") if f.name.isdigit()), key=lambda f: int(f.name))
+        if not folders:
+            return 0
+        folder = folders[-1]
+        summary_file = folder / "solver_summary.json"
+        run = json.loads(summary_file.read_text(encoding="utf-8"))
+        run.pop("plans_expected", None)
+        summary_file.write_text(json.dumps(run, indent=2, default=str), encoding="utf-8")
+        done = subprocess.run([sys.executable, "-W", "ignore", "-X", "utf8", "-m", "fpl_model.optimizer.replay_plans", str(folder)],
+                              cwd=_ROOT, capture_output=True, text=True, encoding="utf-8", errors="replace", check=False)
+        if done.returncode != 0:
+            return 0
+        with self.lock:
+            self.partial_html = folder / "plans.html"
+        return len(run["plans"])
+
+    def _failed(self, message):
+        """End a failed run, keeping any plans it had already solved and replay-checked."""
+        kept = self._keep_partial()
+        return self._set(status="failed", partial=kept, finished=time.time(), message=message + (
+            f"\nThe {kept} plan{'' if kept == 1 else 's'} solved before it are shown below." if kept else ""))
+
+    def _stopped(self):
+        """End a stopped run, keeping any plans it had already solved."""
+        why = self.state["stopped"]
+        kept = self._keep_partial()
+        if kept:
+            return self._set(status="stopped", partial=kept, finished=time.time(),
+                             message=f"Stopped ({why}) after {kept} plan{'' if kept == 1 else 's'}.")
+        return self._set(status="failed", message=f"Stopped ({why}) before any plan was solved.", finished=time.time())
 
     def start(self, request):
         """Validate the request and start the run; returns None, or the reason it can't start."""
@@ -218,17 +261,19 @@ class Job:
             code = self._step(["-m", "fpl_model.optimizer.run_optimizer", "--team", str(TEAM_FILE), "--horizon", str(horizon),
                                "--mode", mode, "--constraints", str(CONSTRAINTS_FILE), "--out", str(FOLDER), "--partial"], deadline)
             if self.state.get("stopped"):
-                return self._set(status="failed", message=f"Stopped ({self.state['stopped']}).", finished=time.time())
+                return self._stopped()
             if code == run_optimizer.INFEASIBLE_EXIT:
                 return self._set(status="failed", finished=time.time(), message=(
                     "No plan satisfies these decisions. Check for a planned move that clashes with a hold, the budget, "
                     "the 3-per-club limit, or a player you don't own in that week."))
             if code != 0:
-                return self._set(status="failed", finished=time.time(), message="The solve failed: " + self._tail())
+                return self._failed("The solve failed: " + self._tail())
             self._set(progress="checking the plans (replay)")
             code = self._step(["-m", "fpl_model.optimizer.replay_plans", str(FOLDER)], deadline)
+            if self.state.get("stopped"):
+                return self._stopped()
             if code != 0:
-                return self._set(status="failed", finished=time.time(), message="The plans failed the replay check:\n" + self._tail())
+                return self._failed("The plans failed the replay check:\n" + self._tail())
             self._set(status="done", finished=time.time(), progress="done", last=last_result())
             _cache["value"] = None
         except Exception as error:  # noqa: BLE001  (the page must hear about any failure)

@@ -104,7 +104,10 @@ def write_html(path, plans, base, inputs, constraints, mode="deep", measured=Non
         gain = plan["objective"] - base["objective"]
         heads += (
             f'<th><div style="color:{colours[n]}"><div class="plan-name">PLAN {n}</div><div class="plan-score">{plan["objective"]:.1f}</div></div>'
-            f'<div class="plan-meta">{gain:+.1f} vs no moves</div></th>'
+            f'<div class="plan-meta">{gain:+.1f} vs no moves</div>'
+            + (f'<div class="plan-meta" title="{escape(plan["unproven"]["status"])}">not proven best (time limit; gap '
+               f'{plan["unproven"]["gap"]:.2%})</div>' if plan.get("unproven") else "")
+            + "</th>"
         )
     for n in waiting:
         heads += f'<th><div class="plan-name" style="color:{PLAN_COLOURS[(n - 1) % len(PLAN_COLOURS)]}">PLAN {n}</div><div class="plan-meta">solving&hellip;</div></th>'

@@ -135,7 +135,6 @@ table.s-squad th { cursor: default; }
 .s-bar { height: 100%; width: 0; background: var(--accent); transition: width 1s linear; }
 .s-bar.done { background: #2e9d5b; }
 .s-bar.failed { background: #c0392b; }
-#s-log { max-height: 240px; overflow: auto; font-size: 11px; background: #f3f4f7; padding: 6px; }
 /* loading columns before the first plan is ready (the plans page draws its own after that) */
 .s-waiting { display: grid; gap: 8px; grid-template-columns: repeat(var(--n, 3), minmax(0, 1fr)); }
 .s-waiting > div { border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 18px 6px;

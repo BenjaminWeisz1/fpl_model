@@ -318,8 +318,9 @@ def main():
     inputs = load_inputs(folder)
     run = json.loads((folder / "solver_summary.json").read_text(encoding="utf-8"))
     solver_plans = run["plans"]
-    # Deep must prove each optimum; the approximate modes (solve_modes.py, §227) may stop at their time limit with a
-    # feasible plan, which the replay still checks in full
+    # Every plan is checked in full whether or not the solver proved it best: the approximate modes (solve_modes.py,
+    # §227) stop at a gap by design, and a Deep plan can reach its per-plan time limit first. A Deep plan that did is
+    # kept and marked "not proven best" with its gap, rather than failing the whole run.
     mode = run.get("mode", "deep")
     base = baseline(inputs)
     constraints = read_constraints(folder)
@@ -332,7 +333,9 @@ def main():
         n = summary["plan"]
         plans[n] = replay_plan(folder, n, inputs, chips)
         check_constraints(plans[n], constraints, inputs)
-        check_against_solver(plans[n], summary, inputs, chips, require_optimal=mode == "deep")
+        check_against_solver(plans[n], summary, inputs, chips, require_optimal=False)
+        if mode == "deep" and summary["solve_status"] != "Optimal":
+            plans[n]["unproven"] = {"status": summary["solve_status"], "gap": summary["mip_gap"]}
         print(f"Plan {n}: replay objective {plans[n]['objective']:.4f} = solver {summary['score'] - solver_constant(inputs, chips):.4f}; "
               f"gap {summary['mip_gap']}")
     moves = [tuple((frozenset(w["in"]), frozenset(w["out"])) for w in p["weeks"]) for p in plans.values()]
@@ -349,6 +352,8 @@ def main():
         "Captains: " + ", ".join(f"GW{w['gw']} {inputs['names'][w['captain']]}" for w in base["weeks"]) + ".", "",
     ]
     for n, plan in plans.items():
+        if plan.get("unproven"):
+            lines += [f"Plan {n} is not proven best: {plan['unproven']['status']}, gap {plan['unproven']['gap']:.2%}.", ""]
         lines += render_plan(n, plan, base, inputs)
     (folder / "plans.md").write_text("\n".join(lines), encoding="utf-8")
     (folder / "verification.json").write_text(json.dumps({"baseline": base, "plans": plans}, indent=2), encoding="utf-8")
