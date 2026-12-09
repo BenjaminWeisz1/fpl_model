@@ -34,9 +34,9 @@ POSITION_PRIOR_MINUTES = 500
 LEAGUE_COEFFICIENT_MULTIPLIER = 0.7   # discount on output from a league other than the Premier League
 YOUTH_COEFFICIENT = 0.75              # share of the position prior a youth player starts at
 TEAM_FACTOR_EXPONENT = 0.15           # applied to the new team's attack rating / AVG_NPG_CONCEDED
-# Reference level of goals per team-match, which ratings and the frozen new-player prior fits are scaled to.
-# Not derived: the league mean is now about 0.4% lower (1.3154), but changing it would move
-# every rating and invalidate the frozen fits (§181).
+# Reference non-penalty goals per team-match that team ratings are divided by. Kept typed because the frozen
+# new-player prior fits are scaled to it; in the opponent factor it cancels. Dividing the new team's attack by each
+# season's mean rating instead tied out of time (§181, §279).
 AVG_NPG_CONCEDED = 1.32023
 SHRINKAGE_PRIOR = 30                  # pseudo-goals added to career NPG and npxG in the finishing ratio
 
@@ -673,11 +673,11 @@ def build_output_table(final_ratings, inp: Inputs, playerstats, priors: InitialR
                 init = initial_ratings_dict[latest_key]
                 final_ratings[player] = (init["Initial_NPG_Rating"], init["Initial_Assist_Rating"])
 
-    # A player whose club has changed since his last match moves with the difference in team attack. The
-    # coefficients (0.031 / 0.026 per unit of attack, plus 0.001 / 0.002) were set when the model was built; their
-    # source isn't recorded and they have never been refitted. A rating the adjustment would push to 0 or below is
-    # halved instead. Don't skip returners with a current-season 'second season' row: that row's prior enters only at
-    # his first match back, so until then his rating is his old one, from his old club.
+    # A player who has changed club since his last match moves with the difference in team attack until his first
+    # match for the new club updates the rating directly. The coefficients are the original hand-set values: refitted
+    # multiplicative factors and an own-team term found no out-of-time gain on movers (§280, §281). A rating pushed to
+    # 0 or below is halved instead. Returners with a 'second season' row are included: that prior enters only at
+    # their first match back.
     team_ratings_now = inp.team_ratings_now
     for player, (npxg_rating, xag_rating) in list(final_ratings.items()):
         if player not in current_player_names:
