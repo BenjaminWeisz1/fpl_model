@@ -155,3 +155,48 @@ table.heat td { padding: 5px 8px; }
 table.heat th.wk, table.heat th.stat { min-width: 60px; }
 table.fixtures td.fx { font-size: 14px; min-width: 84px; }
 sup.dgw { font-size: 11px; }
+
+/* Names stay in view while the numbers scroll sideways: the rank and player (or team) columns are fixed */
+table.heat th.rank, table.heat td.rank { width: 32px; min-width: 32px; max-width: 32px; }
+table.heat th.rank, table.heat td.rank, table.heat th.name, table.heat td.name { position: sticky; left: 0; }
+table.heat td.rank, table.heat td.name { background: var(--panel); z-index: 1; }
+table.heat th.rank, table.heat th.name { z-index: 3; }
+table.heat .rank + .name { left: 32px; }
+table.heat td.name, table.heat th.name { box-shadow: inset -1px 0 0 var(--line); }
+table.heat tr:hover td.name { background: #f0f2f6; }
+
+/* Phones (app.js's PHONE uses the same width) */
+.on-phone { display: none; }
+@media (max-width: 640px) {
+  .on-phone { display: inline; }
+  .off-phone { display: none; }
+  select.on-phone { display: inline-block; }
+  .navbar { padding: 0 6px; gap: 0; overflow-x: auto; }
+  .navbar .brand { display: none; }
+  .navbar a { padding: 12px 9px; white-space: nowrap; }
+  main { padding: 8px 6px 24px; }
+  .controls { padding: 6px 8px; }
+  .control-row { gap: 6px 10px; }
+  .controls select, .controls input[type=search] { height: 34px; }
+  input[type=search] { flex: 1 1 140px; }
+  .dual { width: 150px; }
+  .table-wrap { max-height: calc(100vh - 110px); }
+
+  table.heat { font-size: 14px; }
+  table.heat th { font-size: 13px; white-space: normal; padding: 4px 3px; }
+  table.heat td { padding: 4px 4px; }
+  table.heat th.wk, table.heat th.stat { min-width: 42px; }
+  table.heat th.rank, table.heat td.rank { width: 26px; min-width: 26px; max-width: 26px; font-size: 12px; padding: 4px 2px; }
+  table.heat .rank + .name { left: 26px; }
+  table.heat .fold { display: none; }
+  table.heat .name { max-width: 104px; }
+  table.heat td.name .nm { display: block; overflow: hidden; text-overflow: ellipsis; }
+  table.heat td.name .sub { display: block; font-size: 11px; color: var(--muted); line-height: 1.2; }
+  table.heat td.edit input { width: 44px; }
+  button.x { font-size: 16px; padding: 2px 8px; }
+
+  #p-restore, #r-restore, #f-restore { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; white-space: nowrap; }
+  table.fixtures td.fx { font-size: 12px; min-width: 54px; padding: 4px 2px; }
+  #f-table .name { min-width: 0; padding-right: 8px; }
+  .teams-grid { gap: 16px; }
+}

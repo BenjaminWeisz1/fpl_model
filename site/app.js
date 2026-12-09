@@ -14,6 +14,12 @@ const store = {
   set(key, value) { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* storage off: lasts the session */ } },
 };
 
+// Phones (style.css uses the same width): Pos, Team and Price fold into the player cell, and fewer columns show at
+// first. Read once at load, as the column defaults below are.
+const PHONE = window.matchMedia("(max-width: 640px)").matches;
+const PHONE_WEEKS = 4;  // week columns shown at first on a phone (Projections, Fixtures): with Total, they fit 360 px
+const PHONE_HIDDEN_RATINGS = ["share", "npg", "cs", "defcon"];
+
 // ── Navigation ───────────────────────────────────────────────────────────────
 function showView() {
   const name = (location.hash || "#projections").slice(1);
@@ -25,9 +31,11 @@ window.addEventListener("hashchange", showView);
 // ── Hideable columns (weeks on Projections and Fixtures, stat columns on Player ratings) ────────────────────
 // Each hideable header carries a small × above its label. While any are hidden, the restore box lists them as
 // chips ("+ GW15"): click one to bring that one back, or "show all". Hidden weeks drop out of Total.
-// labelOf(key) names a key; storageKey (optional) remembers the choice in this browser.
-function hideable(keys, restoreBox, labelOf, onChange, storageKey) {
-  const hidden = new Set(storageKey ? (store.get(storageKey) || []).filter((k) => keys.includes(k)) : []);
+// labelOf(key) names a key; storageKey (optional) remembers the choice in this browser; defaultHidden applies when
+// nothing is remembered.
+function hideable(keys, restoreBox, labelOf, onChange, storageKey, defaultHidden = []) {
+  const remembered = storageKey ? store.get(storageKey) : null;
+  const hidden = new Set((remembered ?? defaultHidden).filter((k) => keys.includes(k)));
   const save = () => { if (storageKey) store.set(storageKey, [...hidden]); };
   function drawRestore() {
     const list = keys.filter((k) => hidden.has(k));
@@ -93,6 +101,24 @@ function priceSlider(container, min, max, onChange) {
   return { range: () => [Number(lo.value) - 1e-9, Number(hi.value) + 1e-9] };
 }
 
+// The player cell: the name, and on a phone (style.css) the team, position and price under it, whose own columns
+// are hidden there.
+function playerCell(p) {
+  return `<td class="left name"><span class="nm">${esc(p.name)}</span>` +
+    `<span class="sub on-phone">${esc(p.team)} · ${p.pos} · £${p.price.toFixed(1)}</span></td>`;
+}
+
+// The phone-only "Sort by" menu: it sorts by the folded columns, and shows which one is in use.
+function phoneSort(select, state, onChange) {
+  select.addEventListener("change", () => {
+    if (!select.value) return;
+    state.sortKey = select.value;
+    state.sortAsc = ["name", "pos", "team"].includes(select.value);
+    onChange();
+  });
+  return () => { select.value = ["name", "team", "pos", "price"].includes(state.sortKey) ? state.sortKey : ""; };
+}
+
 // Header cell: sortable unless noSort; `extra` goes above the label (a hide ×).
 function headerCell(state, key, label, { cls = "", extra = "", style = "" } = {}) {
   const sorted = state.sortKey === key ? ` sorted${state.sortAsc ? " asc" : ""}` : "";
@@ -121,7 +147,9 @@ function projectionsPage(data) {
   const weekKeys = rounds.map(String);
   // Any change of stat, filter or weeks returns the table to its default order, Total descending.
   const resort = () => { state.sortKey = "total"; state.sortAsc = false; draw(); };
-  const weeks = hideable(weekKeys, document.getElementById("p-restore"), (k) => `GW${k}`, resort);
+  const weeks = hideable(weekKeys, document.getElementById("p-restore"), (k) => `GW${k}`, resort, null,
+    PHONE ? weekKeys.slice(PHONE_WEEKS) : []);
+  const showSort = phoneSort(document.getElementById("p-sort"), state, () => draw());
   const team = selectFilter(document.getElementById("p-team"), teamOptions(data.teams), resort);
   const pos = selectFilter(document.getElementById("p-pos"), POSITIONS, resort);
   const price = priceSlider(document.getElementById("p-price"), Math.min(...prices), Math.max(...prices), resort);
@@ -140,6 +168,7 @@ function projectionsPage(data) {
   });
 
   function draw() {
+    showSort();
     const shown = weeks.shown().map((r) => rounds.indexOf(Number(r)));
     const fmt = STATS[state.stat];
     const [pLo, pHi] = price.range();
@@ -176,15 +205,15 @@ function projectionsPage(data) {
     const showPos = pos.all(), showTeam = team.all();
     const idCols = 1 + showPos + showTeam;
     const idWidth = `width:${Math.min(9, 52.8 / (shown.length + 1 + 0.6 * idCols)).toFixed(1)}%`;
-    const idCell = (k, label) => headerCell(state, k, label, { cls: "id", style: idWidth });
+    const idCell = (k, label) => headerCell(state, k, label, { cls: "id fold", style: idWidth });
     let html = `<thead><tr><th class="rank">#</th>` + headerCell(state, "name", "Player", { cls: "left name" }) + (showPos ? idCell("pos", "Pos") : "") +
       (showTeam ? idCell("team", "Team") : "") + idCell("price", "Price") +
       shown.map((i) => headerCell(state, String(rounds[i]), `GW${rounds[i]}`, { cls: "wk", extra: weeks.x(String(rounds[i]), `GW${rounds[i]}`) })).join("") +
       headerCell(state, "total", fmt.totalLabel, { cls: "wk" }) + "</tr></thead><tbody>";
     rows.forEach((r, n) => {
       const p = r.p;
-      html += `<tr><td class="rank">${n + 1}</td><td class="left name">${esc(p.name)}</td>${showPos ? `<td>${p.pos}</td>` : ""}${showTeam ? `<td>${p.team}</td>` : ""}` +
-        `<td>${p.price.toFixed(1)}</td>`;
+      html += `<tr><td class="rank">${n + 1}</td>${playerCell(p)}${showPos ? `<td class="fold">${p.pos}</td>` : ""}` +
+        `${showTeam ? `<td class="fold">${p.team}</td>` : ""}<td class="fold">${p.price.toFixed(1)}</td>`;
       shown.forEach((i, j) => {
         const v = r.values[j];
         if (v === null || p.fixtures[i] === 0) { html += `<td class="blank" title="No fixture">–</td>`; return; }
@@ -233,7 +262,9 @@ function ratingsPage(data) {
 
   const render = () => draw();
   const labels = Object.fromEntries(RATING_COLUMNS.map((c) => [c.key, c.label]));
-  const cols = hideable(RATING_COLUMNS.map((c) => c.key), document.getElementById("r-restore"), (k) => labels[k], render, HIDDEN_KEY);
+  const cols = hideable(RATING_COLUMNS.map((c) => c.key), document.getElementById("r-restore"), (k) => labels[k], render, HIDDEN_KEY,
+    PHONE ? PHONE_HIDDEN_RATINGS : []);
+  const showSort = phoneSort(document.getElementById("r-sort"), state, render);
   const team = selectFilter(document.getElementById("r-team"), teamOptions(data.teams), render);
   const pos = selectFilter(document.getElementById("r-pos"), POSITIONS, render);
   const price = priceSlider(document.getElementById("r-price"), Math.min(...prices), Math.max(...prices), render);
@@ -273,6 +304,7 @@ function ratingsPage(data) {
   }
 
   function draw() {
+    showSort();
     reset.hidden = Object.keys(edits).length === 0;
     const [pLo, pHi] = price.range();
     const rows = players
@@ -294,12 +326,14 @@ function ratingsPage(data) {
     const shownCols = RATING_COLUMNS.filter((c) => shownKeys.has(c.key));
     const scales = Object.fromEntries(shownCols.map((c) => [c.key, Heatmap.scale(rows.map((r) => r.v[c.key]))]));
     const showPos = pos.all(), showTeam = team.all();  // no Pos / Team column when one position / team is selected
-    let html = `<thead><tr><th class="rank">#</th>` + headerCell(state, "name", "Player", { cls: "left name" }) + (showPos ? headerCell(state, "pos", "Pos") : "") +
-      (showTeam ? headerCell(state, "team", "Team") : "") + headerCell(state, "price", "Price") +
+    let html = `<thead><tr><th class="rank">#</th>` + headerCell(state, "name", "Player", { cls: "left name" }) +
+      (showPos ? headerCell(state, "pos", "Pos", { cls: "fold" }) : "") +
+      (showTeam ? headerCell(state, "team", "Team", { cls: "fold" }) : "") + headerCell(state, "price", "Price", { cls: "fold" }) +
       shownCols.map((c) => headerCell(state, c.key, c.label, { cls: "stat", extra: cols.x(c.key, c.label) })).join("") +
       "</tr></thead><tbody>";
     rows.forEach(({ p, v }, n) => {
-      html += `<tr><td class="rank">${n + 1}</td><td class="left name">${esc(p.name)}</td>${showPos ? `<td>${p.pos}</td>` : ""}${showTeam ? `<td>${p.team}</td>` : ""}<td>${p.price.toFixed(1)}</td>`;
+      html += `<tr><td class="rank">${n + 1}</td>${playerCell(p)}${showPos ? `<td class="fold">${p.pos}</td>` : ""}` +
+        `${showTeam ? `<td class="fold">${p.team}</td>` : ""}<td class="fold">${p.price.toFixed(1)}</td>`;
       for (const c of shownCols) {
         const value = v[c.key];
         const bg = Heatmap.colour(value, scales[c.key]);
@@ -386,7 +420,8 @@ function fixturesPage(data) {
   const modeSelect = document.getElementById("f-mode");
   modeSelect.innerHTML = Object.entries(FIXTURE_MODES).map(([k, m]) => `<option value="${k}">${m.label}</option>`).join("");
   modeSelect.addEventListener("change", () => draw());
-  const weeks = hideable(rounds.map(String), document.getElementById("f-restore"), (k) => `GW${k}`, () => draw());
+  const weeks = hideable(rounds.map(String), document.getElementById("f-restore"), (k) => `GW${k}`, () => draw(), null,
+    PHONE ? rounds.map(String).slice(PHONE_WEEKS) : []);
   const table = document.getElementById("f-table");
   table.addEventListener("click", (e) => weeks.click(e));
 
@@ -405,7 +440,8 @@ function fixturesPage(data) {
       shown.map((i) => `<th class="wk">${weeks.x(String(rounds[i]), `GW${rounds[i]}`)}<span class="h">GW${rounds[i]}</span></th>`).join("") +
       `<th class="wk"><span class="h">Total</span></th></tr></thead><tbody>`;
     for (const r of rows) {
-      html += `<tr><td class="left name">${esc(names[r.t.team] || r.t.team)}</td>`;
+      html += `<tr><td class="left name"><span class="off-phone">${esc(names[r.t.team] || r.t.team)}</span>` +
+        `<span class="on-phone">${esc(r.t.team)}</span></td>`;
       shown.forEach((i, j) => {
         const games = r.t.weeks[i];
         if (!games.length) { html += `<td class="fx blank" title="Blank gameweek">–</td>`; return; }

@@ -9,9 +9,9 @@
 <body>
   <nav class="navbar">
     <span class="brand">FPL Model</span>
-    <a href="#projections" data-view="projections">Projections</a>
-    <a href="#ratings" data-view="ratings">Player ratings</a>
-    <a href="#teams" data-view="teams">Team ratings</a>
+    <a href="#projections" data-view="projections"><span class="off-phone">Projections</span><span class="on-phone">Points</span></a>
+    <a href="#ratings" data-view="ratings"><span class="off-phone">Player ratings</span><span class="on-phone">Players</span></a>
+    <a href="#teams" data-view="teams"><span class="off-phone">Team ratings</span><span class="on-phone">Teams</span></a>
     <a href="#fixtures" data-view="fixtures">Fixtures</a>
     <a href="#solver" data-view="solver">Solver</a>
   </nav>
@@ -32,6 +32,13 @@
               <option value="defcon">Defcon %</option>
             </select>
           </label>
+          <select id="p-sort" class="on-phone" aria-label="Sort by">
+            <option value="">Sort by: column</option>
+            <option value="name">Sort by: player</option>
+            <option value="team">Sort by: team</option>
+            <option value="pos">Sort by: position</option>
+            <option value="price">Sort by: price</option>
+          </select>
           <select id="p-pos" aria-label="Position"></select>
           <select id="p-team" aria-label="Team"></select>
           <span class="price" id="p-price"></span>
@@ -45,6 +52,13 @@
       <div class="controls">
         <div class="control-row">
           <input id="r-search" type="search" placeholder="Search player" aria-label="Search player">
+          <select id="r-sort" class="on-phone" aria-label="Sort by">
+            <option value="">Sort by: column</option>
+            <option value="name">Sort by: player</option>
+            <option value="team">Sort by: team</option>
+            <option value="pos">Sort by: position</option>
+            <option value="price">Sort by: price</option>
+          </select>
           <select id="r-pos" aria-label="Position"></select>
           <select id="r-team" aria-label="Team"></select>
           <select id="r-mins" aria-label="Minutes"></select>
