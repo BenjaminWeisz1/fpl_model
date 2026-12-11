@@ -1,4 +1,5 @@
-"""Solve modes for the transfer optimizer: Fast, Standard, Deep (SOLVER_SPEED_PLAN.md, §227).
+"""Solve modes for the transfer optimizer: Fast and Deep, one plan each (SOLVER_SPEED_PLAN.md, §227; one plan since
+§282: the user wants a single answer, and with one plan Standard was the same solve as Deep, so it was removed).
 
 Every solve-speed setting lives here and nowhere else; run_optimizer.py, optimizer_app.py and benchmark_solver.py
 import it. The pinned solver (open_fpl_solver/dev/solver.py) stays unchanged: it builds its model with
@@ -24,12 +25,12 @@ adds the mode's levers around each plan's solve:
 - `restrict_start`: before plan 1, the same model with every transfer banned from GW-now + `weeks` on is solved
   (time `secs`, gap `gap`). Any such plan is feasible for the full model (keep the squad), so its solution is a
   complete start. Exact modes stay exact: it is only a start.
-- `transfer_weeks`: an approximation (Fast, Standard). Transfers are allowed only in the first `transfer_weeks`
+- `transfer_weeks`: an approximation (Fast). Transfers are allowed only in the first `transfer_weeks`
   weeks (GW-now counts as 1) and in any week whose Wildcard is fixed on; the later weeks keep the squad. Applied as
   column bounds, which presolve removes (upstream's row form, `no_transfer_last_gws`, is far slower: §227). Lineups,
   captains and the end-of-horizon FT value still count every week, and the replay scores the real plan.
-- `later_plans`: plans 2 and 3 use these settings instead (`transfer_weeks`, `gap`, `secs`): Standard solves plan 1
-  exactly and the alternatives approximately, each with its measured loss.
+- `later_plans`: plans 2 and 3 use these settings instead (`transfer_weeks`, `gap`, `secs`). No mode uses it since
+  §282 (one plan); the benchmark's `std_a` variant does.
 - `options`: solver options (gap, secs, num_iterations) layered over run_optimizer.OVERRIDES.
 - `highs`: extra HiGHS options.
 """
@@ -46,28 +47,22 @@ SQUAD_PREFIXES = ("squad(",)
 ASSIGNMENT_PREFIXES = ("bench(", "vicecap(")
 DECISION_PREFIXES = ("transfer_in(", "tr_out_first(", "tr_out_reg(", "squad(", "squad_fh(", "use_wc(", "use_bb(", "use_fh(")
 
-# Measured on the six benchmark instances (SOLVER_SPEED_PLAN.md, CHANGELOG §227). Deep is the proven optimum; the
-# others are approximations whose loss against Deep is measured, never assumed, and shown with their plans.
+# Measured on the six benchmark instances (SOLVER_SPEED_PLAN.md, CHANGELOG §227). Deep is the proven optimum; Fast is
+# an approximation whose loss against Deep is measured, never assumed, and shown with its plan.
 MODES = {
-    # today's settings: gap 0, three plans, each must prove its optimum
-    "deep": {"options": {"gap": 0, "secs": 1800, "num_iterations": 3}},
-    # plan 1 exactly as Deep; plans 2 and 3 (the alternatives) with transfers only in the first 5 weeks, gap 0.05%,
-    # at most 60 s each
-    "standard": {"options": {"gap": 0, "secs": 1800, "num_iterations": 3},
-                 "later_plans": {"transfer_weeks": 5, "gap": 0.0005, "secs": 60}},
+    # one plan, proven best (gap 0); a plan still unproven at 1800 s is kept and marked so (§277)
+    "deep": {"options": {"gap": 0, "secs": 1800, "num_iterations": 1}},
     # one plan; transfers only in the first 4 weeks, gap 0.05%, at most 60 s
     "fast": {"options": {"gap": 0.0005, "secs": 60, "num_iterations": 1}, "transfer_weeks": 4},
 }
 PROGRESS = "[progress]"
 PREP_SECONDS = 180  # margin over the solver's own limits for fetching, building the model and the replay
-DEFAULT_MODE = "standard"  # the user's choice of default (website_plan.md "Three solve modes")
-# The measured cost of each approximate mode against Deep (benchmark, §227), printed with its plans.
+DEFAULT_MODE = "deep"  # Standard's plan was Deep's own solve; with one plan the default stays that solve (§282)
+# How long each mode takes, shown on the Solver page (Deep: 6-8 min on the benchmark, §227, about 35 min on the user's
+# squad, §277; Fast: 34-63 s, 0 to 1.15 points below Deep, its coming-gameweek moves differed on 1 of 6 instances).
 MEASURED = {
-    "deep": "three plans, each proven optimal (gap 0); 25-28 min and 2.4-2.5 GB at 10 weeks",
-    "standard": ("plan 1 is Deep's own (proven optimum on all six benchmark instances); plans 2-3 are approximations, "
-                 "0 to 1.1 points below Deep's plans 2-3; about 10-11 min at 10 weeks against Deep's 25-28 min"),
-    "fast": ("one plan in 34-63 s and under 350 MB; 0 to 1.15 points below Deep's best plan (0.63 at GW11 over 10 "
-             "weeks); its GW-now moves differed from Deep's on 1 of 6 benchmark instances"),
+    "deep": "takes about 6 to 35 minutes",
+    "fast": "takes about a minute",
 }
 
 

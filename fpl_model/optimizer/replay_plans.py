@@ -293,6 +293,32 @@ def render_plan(n, plan, base, inputs):
     return lines
 
 
+def site_plan(plan, base, inputs, run, constraints):
+    """The best plan as the website's Solver page draws it (plan.json, §282): replayed numbers only, with each
+    player's name, club, position, prices and projected points for every week, so the page needs nothing else."""
+    held, bank, fts = opening_state(inputs)
+    live, gws = inputs["live"], inputs["gws"]
+    ids = set(held) | {p for w in plan["weeks"] for p in (*w["playing"], *w["squad"])}
+    players = {
+        str(p): {"name": inputs["names"][p], "team": inputs["club"][live[p]["team"]], "pos": "GDMF"[live[p]["element_type"] - 1],
+                 "now": live[p]["now_cost"] / 10, "sell": held[p] / 10 if p in held else None,
+                 "points": [round(float(inputs["points"][p, gw]), 2) for gw in gws]}
+        for p in sorted(ids)
+    }
+    weeks = [{"gw": w["gw"], "chip": w["chip"], "fts": w["fts"], "transfers": w["transfers"], "hits": w["hits"],
+              "bank": w["bank"] / 10, "in": w["in"], "out": w["out"], "squad": w["squad"], "playing": w["playing"],
+              "lineup": w["lineup"], "bench": w["bench"], "captain": w["captain"], "vice": w["vice"],
+              "xp": round(w["raw"], 2), "baseline_xp": round(b["raw"], 2)}
+             for w, b in zip(plan["weeks"], base["weeks"], strict=True)]
+    unproven = plan.get("unproven")
+    return {"mode": run.get("mode", "deep"), "measured": run.get("measured"), "gws": gws,
+            "proven": unproven is None, "gap": unproven["gap"] if unproven else None,
+            "objective": round(plan["objective"], 2), "baseline_objective": round(base["objective"], 2),
+            "opening": {"bank": bank / 10, "fts": fts, "squad": sorted(held)},
+            "constraints": {k: constraints[k] for k in ("hold", "avoid", "moves")}, "chips": constraints["chips"],
+            "weeks": weeks, "players": players}
+
+
 def solver_constant(inputs, chips):
     """Upstream's score carries 1.5 x (opening FTs + 1); see PINNED.md."""
     return FT_VALUE * (opening_fts(inputs, chips) + 1)
@@ -357,6 +383,8 @@ def main():
         lines += render_plan(n, plan, base, inputs)
     (folder / "plans.md").write_text("\n".join(lines), encoding="utf-8")
     (folder / "verification.json").write_text(json.dumps({"baseline": base, "plans": plans}, indent=2), encoding="utf-8")
+    best = plans[min(plans)]
+    (folder / "plan.json").write_text(json.dumps(site_plan(best, base, inputs, run, constraints)), encoding="utf-8")
     pending = max(0, run.get("plans_expected", 0) - len(plans))
     write_html(folder / "plans.html", plans, base, inputs, constraints, mode, run.get("measured"), pending=pending)
     print(f"Wrote {folder / 'plans.html'}")

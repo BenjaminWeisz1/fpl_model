@@ -166,6 +166,8 @@ of the gap-0 optimum over the horizon and the GW-now transfers are unchanged in 
 user accepts the trade.
 
 **Three solve modes (user request, 2026-11-10): Fast, Standard (the default) and Deep.**
+*Since 2026-12-11 (§282): one plan per solve, so two modes, Fast and Deep (the default); Standard, whose plan was
+Deep's own solve, was removed. The Solver page draws the plan natively from `plan.json`. Next: Cloud Run (AGENDA).*
 - **Deep** is today's production solve: gap 0, three plans, `secs` 1800.
 - **Standard** combines the levers that pass the adoption rule above.
 - **Fast** answers in well under a minute: one plan, plus whatever gap, pool and time limit the benchmark shows.

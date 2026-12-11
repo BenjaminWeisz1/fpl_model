@@ -1,4 +1,4 @@
-"""Local page for the transfer optimizer: set forced decisions, press Start Solve, see the three plans.
+"""Local page for the transfer optimizer: set forced decisions, press Start Solve, see the plan.
 
     python -m fpl_model.optimizer.optimizer_app
 

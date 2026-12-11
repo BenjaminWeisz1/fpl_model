@@ -1,11 +1,11 @@
 """Solve the multi-week transfer plan with the pinned open-fpl-solver (brief: optimizer_brief.md).
 
 Builds the projection from data/current/forecasts/predicted_points.csv (points) and data/current/manual/minutes.csv (IDs and xMins), with live
-bootstrap-static prices, then writes three plans to data/optimizer/GW<nn>/. Reads production data, never writes it.
+bootstrap-static prices, then writes the plan (one per solve mode's num_iterations) to data/optimizer/GW<nn>/. Reads production data, never writes it.
 The gameweek comes from bootstrap-static (is_next); free transfers and bank come from team_data.json. Each week: run
 part 2, refresh team_data.json, then run this and replay_plans.py. The plans the replay reports are the checked ones.
 
-    python -u -X utf8 -m fpl_model.optimizer.run_optimizer [--mode fast|standard|deep] [--full-pool] [--constraints file.json]
+    python -u -X utf8 -m fpl_model.optimizer.run_optimizer [--mode fast|deep] [--full-pool] [--constraints file.json]
         [--team file.json] [--horizon N] [--out folder]
 
 --mode picks the solve mode (solve_modes.py, §227): how long the solver searches and how close to the optimum it must

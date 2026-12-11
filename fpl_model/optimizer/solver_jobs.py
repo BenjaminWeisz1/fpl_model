@@ -35,7 +35,7 @@ CONSTRAINTS_FILE = paths.OPTIMIZER / "site" / "request_constraints.json"
 KEEP_LINES = 40
 STATE_CACHE_SECONDS = 300
 # Files a run writes; cleared before each run so an older run's plan_3 never sits beside a one-plan run
-RUN_FILES = ("plan_*.csv", "solver_summary.json", "plans.md", "plans.html", "verification.json", "constraints.json",
+RUN_FILES = ("plan_*.csv", "solver_summary.json", "plans.md", "plans.html", "plan.json", "verification.json", "constraints.json",
              "projection.csv", "bootstrap_static.json", "team.json")
 
 
@@ -172,6 +172,10 @@ class Job:
                 return self.partial_html
         return FOLDER / "plans.html"
 
+    def plan_data(self):
+        """The plan.json the Solver page draws (replay_plans.site_plan, §282): beside the plans.html plans_page() picks."""
+        return self.plans_page().with_name("plan.json")
+
     def _keep_partial(self):
         """After a stop: replay the newest partial folder as a finished set (no loading columns); returns the number of
         plans kept, 0 if there are none or they fail the check."""
@@ -305,7 +309,7 @@ class Job:
 
 def last_result():
     """The latest replay-checked run in FOLDER, or None."""
-    summary, html = FOLDER / "solver_summary.json", FOLDER / "plans.html"
+    summary, html = FOLDER / "solver_summary.json", FOLDER / "plan.json"
     if not (summary.exists() and html.exists()) or html.stat().st_mtime < summary.stat().st_mtime:
         return None
     run = json.loads(summary.read_text(encoding="utf-8"))
