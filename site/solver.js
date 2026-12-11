@@ -22,7 +22,11 @@
   const url = (path) => (API ? (path === "/api/solver/solve" ? API.solve : API.api) : "") + path;
   const post = (path, body) => fetch(url(path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
     .then((r) => r.json());
-  const UNREACHABLE = "The solver couldn't be reached, or every solver is busy. Try again in a few minutes.";
+  const SOLVES_AT_ONCE = API && API.solves_at_once;  // set by the deploy (tools/deploy_solver.py SERVICES)
+  // Cloud Run's own "busy" reply carries no CORS headers, so the page can't tell it from a failed connection (§283).
+  const longest = () => Math.ceil(Math.max(...state.modes.map((m) => m.solver_s || 0)) / 60);
+  const unreachable = () => `Both solvers are probably busy: ${SOLVES_AT_ONCE} solves can run at a time, and a Deep solve can ` +
+    `take up to ${longest()} minutes. Try again in a few minutes. (Or the solver couldn't be reached.)`;
 
   let state = null;       // /api/solver/state
   let loaded = null;      // /api/solver/team result
@@ -218,7 +222,8 @@
                                                                 body: JSON.stringify(body), signal: controller.signal });
       if (!response.ok) {
         const reply = await response.json().catch(() => ({}));
-        throw new Error(reply.message || (response.status === 429 ? UNREACHABLE : `The solver answered HTTP ${response.status}.`));
+        if (response.status === 429) job.busy = true;
+        throw new Error(reply.message || (response.status === 429 ? unreachable() : `The solver answered HTTP ${response.status}.`));
       }
       const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
       let buffer = "";
@@ -240,7 +245,15 @@
       }
       if (job.status === "running") Object.assign(job, { status: "failed", message: "The connection to the solver closed before the plan arrived." });
     } catch (error) {
-      Object.assign(job, { status: "failed", message: controller.signal.aborted ? "Cancelled." : error instanceof TypeError ? UNREACHABLE : error.message });
+      if (controller.signal.aborted) {
+        // Cloud Run doesn't pass a closed request on to the solver (§283), so the solve runs to its end there.
+        const minutes = Math.max(1, Math.ceil((job.limit_s - (Date.now() / 1000 - job.started)) / 60));
+        Object.assign(job, { status: "failed", left: true, message: `The solve still runs to its end on the solver, ` +
+          `within ${minutes} minute${minutes === 1 ? "" : "s"}; until then it may be busy for others. Its plan won't be shown here.` });
+      } else {
+        Object.assign(job, { status: "failed", busy: job.busy || error instanceof TypeError,
+                             message: error instanceof TypeError ? unreachable() : error.message });
+      }
     } finally {
       clearInterval(tick);
       streaming = null;
@@ -274,11 +287,13 @@
         `${esc(job.progress || "")} · ${clock(job.elapsed_s || 0)} <span class="label">(stops at ${clock(job.limit_s)})</span>`
       : job.status === "done" ? `<b>Done</b> in ${clock(job.elapsed_s)}. The plan below passed the replay check.`
       : kept ? `<b>Stopped</b> after ${clock(job.elapsed_s || 0)}; the plan solved before it stopped is below, replay-checked.`
+      : job.left ? `<b>Stopped watching</b> after ${clock(job.elapsed_s || 0)}.`
+      : job.busy ? `<b>Not started</b>: no solver was free.`
       : `<b>Failed</b> after ${clock(job.elapsed_s || 0)}.`;
     $("s-bar").style.width = `${(running ? share : 1) * 100}%`;
     $("s-bar").className = `s-bar ${job.status === "stopped" ? "done" : job.status}`;
     $("s-cancel").hidden = !running;
-    notice("s-run-msg", job.status === "failed" ? job.message : "");
+    notice("s-run-msg", job.status === "failed" ? job.message : "", job.left || job.busy ? "info" : "error");
     const key = `${job.started}:${job.status}`;
     if (kept && drawn !== key) { drawn = key; showPlan(job); }
     else if (running) $("s-result").hidden = true;
@@ -525,6 +540,14 @@
     }
     $("s-add-move").addEventListener("click", () => { moves.push({ gw: weeks()[0], out: null, in: null }); drawMoves(); });
     $("s-run").addEventListener("click", run);
+    if (API) {
+      $("s-cancel").textContent = "stop watching";  // a cloud solve can't be stopped once started (§283)
+      const shared = document.createElement("p");
+      shared.className = "note";
+      shared.textContent = `The solver is shared: ${SOLVES_AT_ONCE} solves can run at a time. If both are in use, you'll be ` +
+        `asked to try again in a few minutes (a Deep solve can take up to ${longest()} minutes).`;
+      $("s-run-msg").before(shared);
+    }
     $("s-cancel").addEventListener("click", () => (API ? streaming && streaming.abort() : post("/api/solver/cancel", {}).then(poll)));
     drawSource(); drawChips(); drawMode(); drawMoves();
     drawChosen($("s-hold"), hold); drawChosen($("s-avoid"), avoid);

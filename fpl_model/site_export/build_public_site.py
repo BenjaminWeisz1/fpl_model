@@ -8,7 +8,8 @@ indexing) and robots.txt. Drag that folder onto Netlify, or run `netlify deploy 
 served at https://benjamins-fpl-model.netlify.app/.
 
 The Solver tab is kept when the Solver is on Google Cloud Run (§283): tools/deploy_solver.py writes the two services'
-addresses to data/cloud/solver_api.json, and this build puts them in the page as window.SOLVER_API, which solver.js
+addresses and how many solves can run at once to data/cloud/solver_api.json, and this build puts them in the page as
+window.SOLVER_API, which solver.js
 calls instead of site/server.py. Without that file, or with --no-solver, the Solver tab, section and script are removed,
 and the build fails loudly if index.html no longer has the pieces it removes, so a layout change can't ship them
 silently.
@@ -52,10 +53,14 @@ def strip_solver(html):
 
 
 def add_solver_api(html, api):
-    """Return index.html with window.SOLVER_API (the cloud services' addresses) set just before solver.js loads."""
-    if set(api) != {"api", "solve"} or not all(str(u).startswith("https://") for u in api.values()):
-        raise SystemExit(f"{SOLVER_API_FILE}: expected https addresses for 'api' and 'solve', found {api}")
-    config = json.dumps({"api": api["api"].rstrip("/"), "solve": api["solve"].rstrip("/")})
+    """Return index.html with window.SOLVER_API (the cloud services' addresses and how many solves can run at once) set
+    just before solver.js loads."""
+    urls = [api.get("api"), api.get("solve")]
+    if set(api) != {"api", "solve", "solves_at_once"} or not all(str(u).startswith("https://") for u in urls) \
+            or not isinstance(api["solves_at_once"], int) or api["solves_at_once"] < 1:
+        raise SystemExit(f"{SOLVER_API_FILE}: expected https 'api' and 'solve' addresses and 'solves_at_once', found {api}")
+    config = json.dumps({"api": api["api"].rstrip("/"), "solve": api["solve"].rstrip("/"),
+                         "solves_at_once": api["solves_at_once"]})
     html, n = SOLVER_SCRIPT.subn(lambda m: f"{m.group(1)}<script>window.SOLVER_API = {config};</script>\n{m.group(0)}", html)
     if n != 1:
         raise SystemExit(f"index.html: expected one solver.js script tag, found {n}")
@@ -67,7 +72,9 @@ def solver_api():
     if not SOLVER_API_FILE.exists():
         return None
     record = json.loads(SOLVER_API_FILE.read_text(encoding="utf-8"))
-    return {"api": record["api"], "solve": record["solve"]}
+    if "solves_at_once" not in record:
+        raise SystemExit(f"{SOLVER_API_FILE} predates solves_at_once: rerun python -m tools.deploy_solver")
+    return {"api": record["api"], "solve": record["solve"], "solves_at_once": record["solves_at_once"]}
 
 
 def main(argv=None):
