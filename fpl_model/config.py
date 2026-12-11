@@ -105,6 +105,15 @@ _SETTINGS = [
     Setting("UNDERSTAT_THROTTLE", "float", 6.0, "seconds between Understat requests", "§37"),
     Setting("CLUBELO_SOURCE", "choice", "mirror", "ClubElo ratings from the GitHub mirror or the (gone) API", "§250",
             choices=("mirror", "api")),
+    # the Solver on Google Cloud Run (fpl_model/optimizer/cloud_service.py; set in its Dockerfile and deploy script)
+    Setting("PORT", "int", 8080, "port the cloud solver service listens on (Cloud Run sets it)", "§283"),
+    Setting("SOLVER_SERVICE_ROLE", "choice", "both",
+            "which routes a cloud solver service answers: solve (the long solves), api (state and team) or both", "§283",
+            choices=("both", "solve", "api")),
+    Setting("SOLVER_RUN_LIMIT_S", "int", 0, "cap on a whole run's wall-clock limit in seconds (0 = none; the cloud copy "
+            "keeps a run inside Cloud Run's 60-minute request)", "§283"),
+    Setting("SOLVER_THREADS", "int", 0, "HiGHS threads (0 = HiGHS's own choice; Cloud Run can report the host's cores)",
+            "§283"),
 ]
 SETTINGS: dict[str, Setting] = {s.name: s for s in _SETTINGS}
 

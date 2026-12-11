@@ -70,8 +70,9 @@ def page_state():
     return value
 
 
-def load_team(request):
-    """{"id": n} | {"json": text} | {"file": true} -> the squad, a summary for the page, and the chip weeks open."""
+def load_team(request, allow_file=True):
+    """{"id": n} | {"json": text} | {"file": true} -> the squad, a summary for the page, and the chip weeks open.
+    allow_file=False (the cloud service) refuses team_data.json, which only exists on the user's PC."""
     fpl = run_optimizer.fetch(f"{run_optimizer.BASE_URL}/bootstrap-static/")
     gws = run_optimizer.plan_weeks(fpl)
     if request.get("id") not in (None, ""):
@@ -86,6 +87,8 @@ def load_team(request):
             raise team_source.TeamError(f"Not valid JSON: {error}") from error
         team = team_source.check_shape(team)
         source = "pasted JSON"
+    elif request.get("file") and not allow_file:
+        raise team_source.TeamError("team_data.json is only available on the local site; give a team ID or paste JSON.")
     elif request.get("file"):
         team = json.loads(run_optimizer.TEAM_FILE.read_text(encoding="utf-8-sig"))
         run_optimizer.check_team_fresh(run_optimizer.team_saved_utc(), fpl["events"])
@@ -108,6 +111,35 @@ def load_team(request):
     return {"team": team, "source": source, "squad": squad, "bank": transfers["bank"] / 10,
             "fts": max(0, transfers["limit"] - transfers["made"]), "made": transfers["made"],
             "chip_weeks": team_source.chip_weeks(team, fpl, gws)}
+
+
+INFEASIBLE_MESSAGE = ("No plan satisfies these decisions. Check for a planned move that clashes with a hold, the budget, "
+                      "the 3-per-club limit, or a player you don't own in that week.")
+
+
+def error_tail(lines, n=8):
+    """A Python error's own message when a step ended with one (e.g. a chip week outside the horizon), else the last
+    lines of output."""
+    lines = [line for line in lines if line.strip() and not line.startswith(solve_modes.PROGRESS)]
+    error = re.match(r"^(?:\w+\.)*(?:ValueError|AssertionError|TeamError): (.*)$", lines[-1]) if lines else None
+    return error.group(1) if error else "\n".join(lines[-n:])
+
+
+def check_request(request):
+    """A solve request -> (mode, horizon, team, constraints); raises ValueError with the message the page shows.
+    Shared with the cloud service (cloud_service.py, §283)."""
+    mode = request.get("mode", solve_modes.DEFAULT_MODE)
+    if mode not in solve_modes.MODES:
+        raise ValueError(f"Unknown solve mode {mode}.")
+    horizon = request.get("horizon", HORIZON)
+    if not isinstance(horizon, int) or not 1 <= horizon <= HORIZON:
+        raise ValueError(f"Horizon must be 1-{HORIZON}.")
+    team = request.get("team")
+    if not team:
+        raise ValueError("Load a team first.")
+    constraints = {"hold": request.get("hold", []), "avoid": request.get("avoid", []),
+                   "moves": request.get("moves", []), "chips": request.get("chips", {})}
+    return mode, horizon, team, constraints
 
 
 class Job:
@@ -217,17 +249,10 @@ class Job:
 
     def start(self, request):
         """Validate the request and start the run; returns None, or the reason it can't start."""
-        mode = request.get("mode", solve_modes.DEFAULT_MODE)
-        if mode not in solve_modes.MODES:
-            return f"Unknown solve mode {mode}."
-        horizon = request.get("horizon", HORIZON)
-        if not isinstance(horizon, int) or not 1 <= horizon <= HORIZON:
-            return f"Horizon must be 1-{HORIZON}."
-        team = request.get("team")
-        if not team:
-            return "Load a team first."
-        constraints = {"hold": request.get("hold", []), "avoid": request.get("avoid", []),
-                       "moves": request.get("moves", []), "chips": request.get("chips", {})}
+        try:
+            mode, horizon, team, constraints = check_request(request)
+        except ValueError as error:
+            return str(error)
         with self.lock:
             if self.state["status"] == "running":
                 return "A solve is already running."
@@ -267,9 +292,7 @@ class Job:
             if self.state.get("stopped"):
                 return self._stopped()
             if code == run_optimizer.INFEASIBLE_EXIT:
-                return self._set(status="failed", finished=time.time(), message=(
-                    "No plan satisfies these decisions. Check for a planned move that clashes with a hold, the budget, "
-                    "the 3-per-club limit, or a player you don't own in that week."))
+                return self._set(status="failed", finished=time.time(), message=INFEASIBLE_MESSAGE)
             if code != 0:
                 return self._failed("The solve failed: " + self._tail())
             self._set(progress="checking the plans (replay)")
@@ -286,12 +309,9 @@ class Job:
             self.process = None
 
     def _tail(self, n=8):
-        """A Python error's own message when the step ended with one (e.g. a chip week outside the horizon), else the
-        last lines of output."""
         with self.lock:
-            lines = [line for line in self.state.get("lines", []) if line.strip() and not line.startswith(solve_modes.PROGRESS)]
-        error = re.match(r"^(?:\w+\.)*(?:ValueError|AssertionError|TeamError): (.*)$", lines[-1]) if lines else None
-        return error.group(1) if error else "\n".join(lines[-n:])
+            lines = list(self.state.get("lines", []))
+        return error_tail(lines, n)
 
     def _kill(self, why):
         process = self.process

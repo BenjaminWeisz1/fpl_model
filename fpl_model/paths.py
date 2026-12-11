@@ -21,6 +21,7 @@ VALIDATION = DATA / "validation"    # experiment evidence and frozen protocols
 ARCHIVE = DATA / "archive"          # superseded data kept for traceability
 CURRENT_UNUSED = ARCHIVE / "current_unused_20261118"
 OPTIMIZER = DATA / "optimizer"      # transfer optimizer runs and plans
+CLOUD = DATA / "cloud"              # the cloud Solver's deploy record (tools/deploy_solver.py)
 SOLIO = DATA / "solio"
 FPLREVIEW = DATA / "fplreview"
 

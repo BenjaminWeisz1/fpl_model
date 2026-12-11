@@ -93,9 +93,12 @@ python run_pre_deadline.py    # part 2, before the deadline: minutes, penalties,
 python run_site_export.py     # part 3: export the website data and serve it at http://127.0.0.1:8766/
 ```
 
-`python -m fpl_model.site_export.build_public_site` then writes a static copy of the site without the Solver page
-(which needs the local server) to `data/site_public/`; that folder is deployed to Netlify as the public site,
-<https://benjamins-fpl-model.netlify.app/>. `python run_site.py` reopens the local site without re-exporting.
+`python -u -X utf8 -m tools.deploy_solver` puts the Solver on Google Cloud Run with that week's projections: one
+service for the long solves (each solve is one streamed request, at most two containers at once) and one for the quick
+calls. `python -m fpl_model.site_export.build_public_site` then writes a static copy of the site to `data/site_public/`,
+with the Solver page calling those services (or without it, if the Solver isn't deployed); that folder is deployed to
+Netlify as the public site, <https://benjamins-fpl-model.netlify.app/>. `python run_site.py` reopens the local site
+without re-exporting.
 
 The exploratory charts (set pieces, keeper shot-stopping, finishing, home/away bias of teams and leading attackers) are not part of the weekly run; draw them on
 demand with `python run_eda.py` after part 2.

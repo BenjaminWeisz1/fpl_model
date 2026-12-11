@@ -39,6 +39,8 @@ import time
 import highspy
 import numpy as np
 
+from fpl_model import config
+
 BaseHighs = highspy.Highs  # the real class, kept before install() repoints highspy.Highs at a subclass
 
 # Variables whose weekly values make up a plan's lineup decisions (relaxed by relax_fix, carried by repair).
@@ -259,6 +261,9 @@ class ModeHighs(BaseHighs):
             done["exclusions"] = self.add_exclusions(s["exclude_moves"])
         for key, value in s.get("highs", {}).items():
             self.setOptionValue(key, value)
+        if self.plan_runs == 0 and config.get("SOLVER_THREADS"):
+            self.setOptionValue("threads", config.get("SOLVER_THREADS"))
+            done["threads"] = config.get("SOLVER_THREADS")
         if self.plan_runs > 0 and s.get("clear"):
             self.clearSolver()
             done["clear"] = True
@@ -366,11 +371,13 @@ def solver_options(mode):
 
 def time_limit(mode):
     """Wall-clock limit for a whole run in this mode: twice the solver's own limits (plans 2-3 at later_plans' limit)
-    plus PREP_SECONDS."""
+    plus PREP_SECONDS, at most SOLVER_RUN_LIMIT_S when that is set (the cloud copy, §283)."""
     options = solver_options(mode)
     later = MODES[mode].get("later_plans", {})
     n = options.get("num_iterations", 1)
-    return 2 * (options["secs"] + (n - 1) * later.get("secs", options["secs"])) + PREP_SECONDS
+    limit = 2 * (options["secs"] + (n - 1) * later.get("secs", options["secs"])) + PREP_SECONDS
+    cap = config.get("SOLVER_RUN_LIMIT_S")
+    return min(limit, cap) if cap else limit
 
 
 def install(solver_module, mode=None, settings=None, cls=ModeHighs):
