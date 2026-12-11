@@ -8,6 +8,7 @@ fpl_model/optimizer/solver_jobs.py (one at a time, in the background):
     POST /api/solver/team    {"id": n} | {"json": text} | {"file": true} -> the squad, rebuilt or checked
     POST /api/solver/solve   squad, horizon, mode, chips, hold / avoid / moves -> starts the job
     GET  /api/solver/job     the job's status and progress (polled)
+    GET  /api/solver/plan    the replay-checked plan the page draws (plan.json)
     POST /api/solver/cancel
     GET  /solver/plans       the last run's replay-checked plans.html (while solving: the plans finished so far)
 site/data/ is written by part 3 (run_site_export.py) and never edited by hand. Ctrl+C stops the server.
@@ -55,6 +56,12 @@ class Handler(SimpleHTTPRequestHandler):
             self._json(solver_jobs.page_state())
         elif path == "/api/solver/job":
             self._json(solver_jobs.JOB.status())
+        elif path == "/api/solver/plan":
+            plan = solver_jobs.JOB.plan_data()
+            if not plan.exists():
+                self.send_error(404)
+                return
+            self._json(json.loads(plan.read_text(encoding="utf-8")))
         elif path == "/solver/plans":
             plans = solver_jobs.JOB.plans_page()
             if not plans.exists():

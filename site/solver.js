@@ -1,6 +1,7 @@
 // Solver page (website_plan.md step 5, §228). Talks to site/server.py's /api/solver/* routes, which run
 // scripts/optimizer/solver_jobs.py: load a squad (FPL team ID, pasted JSON or team_data.json), pick the horizon, the
-// solve mode and any fixed chip weeks or forced decisions, run one background solve, and show the replay-checked plans.
+// solve mode and any fixed chip weeks or forced decisions, run one background solve, and draw the replay-checked plan
+// (plan.json, §282): the coming gameweek's moves and XI, then every week's squad as a heatmap.
 "use strict";
 
 (function () {
@@ -19,10 +20,11 @@
 
   let state = null;       // /api/solver/state
   let loaded = null;      // /api/solver/team result
-  let source = keep.get("solver.source") || "id";
+  let source = ["id", "json"].includes(keep.get("solver.source")) ? keep.get("solver.source") : "id";
   const hold = [], avoid = [], moves = [];
   let polling = null;
-  let shownPartial = -1;  // the number of finished plans on screen during a run (-1: none drawn yet)
+  let mode = null;        // the chosen solve mode
+  let drawn = null;       // the finished run whose plan is on screen ("started:status")
   let following = false;  // a run started, or seen running, since this page opened; the page opens blank otherwise
 
   const player = (id) => state.players.find((p) => p.id === id);
@@ -115,12 +117,11 @@
     root.querySelectorAll("[data-source]").forEach((b) => b.classList.toggle("on", b.dataset.source === source));
     $("s-src-id").hidden = source !== "id";
     $("s-src-json").hidden = source !== "json";
-    $("s-src-file").hidden = source !== "file";
   }
 
   async function loadTeam() {
     notice("s-team-msg", "Loading…", "info");
-    const body = source === "id" ? { id: $("s-id").value.trim() } : source === "json" ? { json: $("s-json").value } : { file: true };
+    const body = source === "id" ? { id: $("s-id").value.trim() } : { json: $("s-json").value };
     if (source === "id") keep.set("solver.id", body.id);
     try {
       const result = await post("/api/solver/team", body);
@@ -165,21 +166,26 @@
   }
 
   function drawMode() {
-    const m = state.modes.find((x) => x.name === $("s-mode").value);
-    $("s-mode-note").textContent = `Measured: ${m.measured}. A run is stopped after ${clock(m.limit_s)}.`;
+    $("s-mode").querySelectorAll("[data-mode]").forEach((b) => {
+      b.classList.toggle("on", b.dataset.mode === mode);
+      b.setAttribute("aria-checked", String(b.dataset.mode === mode));
+    });
+    const m = state.modes.find((x) => x.name === mode);
+    const minutes = Math.round(m.limit_s / 60);
+    $("s-mode-note").textContent = `${m.measured[0].toUpperCase()}${m.measured.slice(1)}. A run is stopped after ${minutes} minutes.`;
   }
 
-  // ── Run, progress, results ────────────────────────────────────────────────
+  // ── Run and progress ──────────────────────────────────────────────────────
   async function run() {
     notice("s-run-msg", "");
     if (moves.some((m) => !m.out && !m.in)) { notice("s-run-msg", "Each planned move needs a transfer out or a transfer in."); return; }
     const chips = Object.fromEntries(state.chips.map((c) => [c.key, $(`s-chip-${c.key}`).value ? Number($(`s-chip-${c.key}`).value) : null]));
-    const body = { team: loaded.team, horizon: Number($("s-horizon").value), mode: $("s-mode").value, chips,
+    const body = { team: loaded.team, horizon: Number($("s-horizon").value), mode, chips,
                    hold, avoid, moves: moves.map((m) => ({ ...m })) };
     const result = await post("/api/solver/solve", body);
     if (!result.ok) { notice("s-run-msg", result.message); return; }
     $("s-result").hidden = true;
-    shownPartial = -1;
+    drawn = null;
     following = true;
     poll();
     setTimeout(() => $("s-progress").scrollIntoView({ behavior: "smooth", block: "start" }), 300);
@@ -193,6 +199,8 @@
     }).catch(() => { polling = setTimeout(poll, 3000); });
   }
 
+  const modeName = (m) => `${m[0].toUpperCase()}${m.slice(1)}`;
+
   function drawJob(job) {
     const running = job.status === "running";
     if (running) following = true;
@@ -201,72 +209,222 @@
     $("s-progress").hidden = job.status === "idle";
     if (job.status === "idle") return;
     const share = Math.min(1, (job.elapsed_s || 0) / job.limit_s);
+    const kept = job.status === "done" || ((job.status === "stopped" || job.status === "failed") && job.partial);
     $("s-progress-text").innerHTML = running
-      ? `<b>Solving</b> (${esc(job.mode)}, ${job.horizon} week${job.horizon === 1 ? "" : "s"}, ${job.plans} plan${job.plans === 1 ? "" : "s"}): ` +
-        `${esc(job.progress || "")} · ${clock(job.elapsed_s || 0)} <span class="label">(stopped at ${clock(job.limit_s)})</span>`
-      : job.status === "done" ? `<b>Done</b> in ${clock(job.elapsed_s)}: the plans below passed the replay check.`
-      : job.status === "stopped" ? `<b>Stopped</b> after ${clock(job.elapsed_s || 0)}: the ${job.partial === 1 ? "plan" : `${job.partial} plans`} ` +
-        `solved before it stopped, replay-checked.`
+      ? `<b>Solving</b> · ${esc(modeName(job.mode))}, ${job.horizon} week${job.horizon === 1 ? "" : "s"} · ` +
+        `${esc(job.progress || "")} · ${clock(job.elapsed_s || 0)} <span class="label">(stops at ${clock(job.limit_s)})</span>`
+      : job.status === "done" ? `<b>Done</b> in ${clock(job.elapsed_s)}. The plan below passed the replay check.`
+      : kept ? `<b>Stopped</b> after ${clock(job.elapsed_s || 0)}; the plan solved before it stopped is below, replay-checked.`
       : `<b>Failed</b> after ${clock(job.elapsed_s || 0)}.`;
     $("s-bar").style.width = `${(running ? share : 1) * 100}%`;
     $("s-bar").className = `s-bar ${job.status === "stopped" ? "done" : job.status}`;
     $("s-cancel").hidden = !running;
     notice("s-run-msg", job.status === "failed" ? job.message : "");
-    if (job.status === "done") { shownPartial = -1; showResult(job.last); }
-    else if (job.status === "stopped" || (job.status === "failed" && job.partial)) { shownPartial = -1; showStopped(job); }
-    else if (running) showPartial(job);
-    else if (shownPartial >= 0) { shownPartial = -1; $("s-result").hidden = true; }
+    const key = `${job.started}:${job.status}`;
+    if (kept && drawn !== key) { drawn = key; showPlan(job); }
+    else if (running) $("s-result").hidden = true;
   }
 
-  // While solving: loading columns, then each plan as soon as it is solved and replay-checked.
-  function showPartial(job) {
-    const ready = job.partial || 0;
-    if (ready === shownPartial) return;
-    shownPartial = ready;
-    $("s-result-head").textContent = `${job.mode[0].toUpperCase()}${job.mode.slice(1)} solve, ${job.horizon} week${job.horizon === 1 ? "" : "s"}: ` +
-      `${ready} of ${job.plans} plan${job.plans === 1 ? "" : "s"} ready.`;
-    const waiting = $("s-waiting");
-    if (ready === 0) {
-      waiting.style.setProperty("--n", job.plans);
-      waiting.innerHTML = Array.from({ length: job.plans }, (_, i) =>
-        `<div><b>Plan ${i + 1}</b><div class="s-spinner"></div>Solving…</div>`).join("");
-      waiting.hidden = false;
-      $("s-plans").hidden = true;
-    } else {
-      waiting.hidden = true;
-      loadPlans();
+  // ── The plan ──────────────────────────────────────────────────────────────
+  // Fixtures for the cells' tooltips and double/blank marks, from Projections' data (keyed by name and club).
+  let fixtures = null;
+  function loadFixtures() {
+    if (fixtures) return Promise.resolve(fixtures);
+    return fetch("data/projections.json", { cache: "no-store" }).then((r) => r.json()).then((d) => {
+      fixtures = { rounds: d.meta.rounds, byKey: new Map(d.players.map((p) => [`${p.name}|${p.team}`, p])) };
+      return fixtures;
+    }).catch(() => ({ rounds: [], byKey: new Map() }));
+  }
+
+  async function showPlan(job) {
+    let plan;
+    try {
+      const [response] = await Promise.all([fetch("/api/solver/plan", { cache: "no-store" }), loadFixtures()]);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      plan = await response.json();
+    } catch (error) {
+      notice("s-run-msg", `The plan could not be read: ${error.message}`);
+      return;
     }
+    drawPlan(plan, job);
     $("s-result").hidden = false;
   }
 
-  function loadPlans() {
-    const frame = $("s-plans");
-    // follow the plans page's height, which changes when a week's "Team" row is opened
-    frame.onload = () => {
-      const page = frame.contentDocument.body;
-      const fit = () => { frame.style.height = `${page.scrollHeight + 24}px`; };
-      fit();
-      new ResizeObserver(fit).observe(page);
+  const POS_NAMES = { G: "Goalkeepers", D: "Defenders", M: "Midfielders", F: "Forwards" };
+  const signed = (v) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}`;
+  const money = (v) => `£${v.toFixed(1)}m`;
+  const sum = (xs) => xs.reduce((a, b) => a + b, 0);
+
+  function drawPlan(plan, job) {
+    const P = (id) => plan.players[id];
+    const gws = plan.gws, weeks = plan.weeks, now = weeks[0];
+    const span = gws.length > 1 ? `GW${gws[0]}–${gws[gws.length - 1]}` : `GW${gws[0]}`;
+    const fix = (id, i) => {
+      const f = fixtures && fixtures.byKey.get(`${P(id).name}|${P(id).team}`);
+      const j = f ? fixtures.rounds.indexOf(gws[i]) : -1;
+      return j < 0 ? null : { count: f.fixtures[j], opponents: f.opponents[j] };
     };
-    frame.src = `/solver/plans?t=${Date.now()}`;
-    frame.hidden = false;
+
+    $("s-result-title").textContent = `Plan for ${span}`;
+    const quality = plan.mode === "deep"
+      ? (plan.proven ? "proven best" : `not proven best: stopped at its time limit, within ${(plan.gap * 100).toFixed(2)}%`)
+      : "an approximation";
+    $("s-result-meta").textContent = `${modeName(plan.mode)} · ${quality} · checked by replay` +
+      (job.finished ? ` · ${new Date(job.finished * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "");
+    $("s-result-meta").title = plan.measured || "";
+
+    // Headline numbers: points as projected (after hits), not the solver's decayed objective.
+    const total = sum(weeks.map((w) => w.xp)), gain = total - sum(weeks.map((w) => w.baseline_xp));
+    const bought = sum(weeks.filter((w) => w.chip !== "wc" && w.chip !== "fh").map((w) => w.transfers));
+    const hits = sum(weeks.map((w) => w.hits));
+    const wildcard = weeks.find((w) => w.chip === "wc");
+    $("s-stats").innerHTML = [
+      ["Projected points", total.toFixed(1), `${span}, after hits`],
+      ["Against no transfers", signed(gain), `the squad you have, best XI each week`],
+      ["Transfers", String(bought), (hits ? `${hits} hit${hits === 1 ? "" : "s"} (−${hits * 4})` : "no hits") +
+        (wildcard ? `, plus a Wildcard in GW${wildcard.gw}` : "")],
+    ].map(([k, v, sub]) => `<div class="s-stat"><div class="label">${k}</div><div class="s-stat-v${k.startsWith("Against") ? (gain >= 0 ? " up" : " down") : ""}">${v}</div>` +
+      `<div class="label">${esc(sub)}</div></div>`).join("");
+
+    $("s-now").innerHTML = drawNow(plan, P, fix);
+    $("s-timeline").innerHTML = drawTimeline(plan, P);
+    $("s-plan").innerHTML = drawTable(plan, P, fix);
   }
 
-  function showStopped(job) {
-    $("s-result-head").textContent = `${job.mode[0].toUpperCase()}${job.mode.slice(1)} solve, ${job.horizon} week${job.horizon === 1 ? "" : "s"}: ` +
-      `${job.partial} of ${job.plans} plan${job.plans === 1 ? "" : "s"}, ${job.status === "stopped" ? "stopped" : "failed"} before the rest were solved.`;
-    $("s-waiting").hidden = true;
-    loadPlans();
-    $("s-result").hidden = false;
+  // The coming gameweek: what to do before the deadline.
+  function drawNow(plan, P, fix) {
+    const gws = plan.gws, w = plan.weeks[0], next = plan.weeks[1];
+    const span = gws.length > 1 ? `GW${gws[0]}–${gws[gws.length - 1]}` : `GW${gws[0]}`;
+    const horizonXp = (id) => sum(P(id).points);
+    const who = (id) => `<span class="s-who">${esc(P(id).team)} ${P(id).pos}</span>`;
+    const chip = w.chip ? `<span class="s-chip-tag">${esc(state.chips.find((c) => c.key === w.chip).label)}</span>` : "";
+    const status = w.chip === "wc" || w.chip === "fh"
+      ? `${w.transfers} transfer${w.transfers === 1 ? "" : "s"}, free with the chip`
+      : `${w.transfers} of ${w.fts} free transfer${w.fts === 1 ? "" : "s"} used` + (w.hits ? ` · <span class="s-hit">hit −${w.hits * 4}</span>` : " · no hit");
+    let moves;
+    if (w.chip === "fh") {
+      moves = `<p class="s-roll">Free Hit: the squad below plays this week only; your squad returns in GW${gws[0] + 1}.</p>`;
+    } else if (!w.out.length) {
+      moves = `<p class="s-roll">No transfer: save it${next ? `. You'll have ${next.fts} free transfer${next.fts === 1 ? "" : "s"} in GW${next.gw}` : ""}.</p>`;
+    } else {
+      const pairs = w.out.map((o, k) => [o, w.in[k]]).sort((a, b) => "GDMF".indexOf(P(a[0]).pos) - "GDMF".indexOf(P(b[0]).pos));
+      moves = `<div class="s-moves">` + pairs.map(([o, i]) => {
+        const d = horizonXp(i) - horizonXp(o);
+        return `<div class="s-move-row">` +
+          `<div class="s-side"><span class="s-tagline out">Out</span><b>${esc(P(o).name)}</b> ${who(o)}` +
+          `<div class="label">sells ${money(P(o).sell ?? P(o).now)} · ${horizonXp(o).toFixed(1)} xP</div></div>` +
+          `<div class="s-arrow" aria-hidden="true">→</div>` +
+          `<div class="s-side"><span class="s-tagline in">In</span><b>${esc(P(i).name)}</b> ${who(i)}` +
+          `<div class="label">costs ${money(P(i).now)} · ${horizonXp(i).toFixed(1)} xP</div></div>` +
+          `<div class="s-delta ${d >= 0 ? "up" : "down"}" title="Projected points over ${span}, in minus out">${signed(d)}<span class="label"> xP</span></div>` +
+          `</div>`;
+      }).join("") + `</div>`;
+    }
+    const pts = (id) => P(id).points[0];
+    const lineup = [...w.lineup].sort((a, b) => "GDMF".indexOf(P(a).pos) - "GDMF".indexOf(P(b).pos) || pts(b) - pts(a));
+    const formation = ["D", "M", "F"].map((pos) => lineup.filter((id) => P(id).pos === pos).length).join("-");
+    const tag = (id, cls = "") => {
+      const f = fix(id, 0);
+      const mark = id === w.captain ? (w.chip === "tc" ? " TC" : " C") : id === w.vice ? " V" : "";
+      return `<span class="s-p ${cls}" title="${esc(f ? f.opponents.join(", ") || "No fixture" : "")}">${esc(P(id).name)}` +
+        `${mark ? `<b class="s-cv">${mark.trim()}</b>` : ""} <span class="s-pts">${pts(id).toFixed(1)}</span></span>`;
+    };
+    const rows = ["G", "D", "M", "F"].map((pos) => `<div class="s-line">${lineup.filter((id) => P(id).pos === pos).map((id) => tag(id)).join("")}</div>`).join("");
+    const bench = w.bench.length ? `<div class="s-line s-benchline"><span class="label">Bench</span>${w.bench.map((id) => tag(id, "bench")).join("")}</div>`
+      : `<div class="s-line s-benchline"><span class="label">Bench Boost: all fifteen play</span></div>`;
+    return `<div class="s-now-head"><h2>GW${w.gw}: before the deadline ${chip}</h2>` +
+      `<span class="label">${status} · ${money(w.bank)} in the bank after</span></div>` + moves +
+      `<div class="s-xi-head"><span>Starting XI <span class="label">${formation}</span></span>` +
+      `<span class="label">${w.xp.toFixed(1)} xP${w.hits ? " after the hit" : ""}</span></div>` +
+      `<div class="s-xi">${rows}${bench}</div>`;
   }
 
-  function showResult(last) {
-    if (!last) { $("s-result").hidden = true; return; }
-    $("s-result-head").textContent = `${last.mode[0].toUpperCase()}${last.mode.slice(1)} solve, GW${last.gws[0]}–${last.gws[1]}, ` +
-      `${last.plans} plan${last.plans === 1 ? "" : "s"}, finished ${last.solved_utc} UTC.`;
-    $("s-waiting").hidden = true;
-    loadPlans();
-    $("s-result").hidden = false;
+  // One card per week: the transfers to make (or a roll), free transfers, any hit and the bank, read left to right.
+  function drawTimeline(plan, P) {
+    const weeks = plan.weeks;
+    const chipLabel = (c) => esc(state.chips.find((x) => x.key === c).label);
+    return weeks.map((w, i) => {
+      const next = weeks[i + 1];
+      const free = w.chip === "wc" || w.chip === "fh";
+      const head = `<div class="s-wk-head"><b>GW${w.gw}</b>${w.chip ? `<span class="s-chip-tag">${chipLabel(w.chip)}</span>` : ""}</div>`;
+      let body, kind;
+      if (w.chip === "fh") {
+        kind = "chip";
+        body = `<div class="s-wk-big">Free Hit</div><div class="label">a one-week squad; yours returns in GW${w.gw + 1}</div>`;
+      } else if (!w.out.length) {
+        kind = "roll";
+        body = `<div class="s-wk-big">Roll</div><div class="label">${next ? `${next.fts} free transfer${next.fts === 1 ? "" : "s"} in GW${next.gw}` : "save the transfer"}</div>`;
+      } else {
+        kind = "move";
+        body = w.out.map((o, k) => `<div class="s-wk-move"><span class="s-wk-tag out">Out</span><span class="s-wk-out">${esc(P(o).name)}</span>` +
+          `<span class="s-wk-tag in">In</span><span class="s-wk-in">${esc(P(w.in[k]).name)}</span></div>`).join("");
+      }
+      const foot = free ? (w.chip === "wc" ? `${w.transfers} free with the Wildcard` : "")
+        : w.out.length ? `${w.transfers} of ${w.fts} free${w.hits ? ` · <span class="s-hit">hit −${w.hits * 4}</span>` : ""}` : "";
+      return `<div class="s-wk ${kind}">${head}${body}<div class="s-wk-foot label">${foot}${foot ? " · " : ""}${money(w.bank)} in the bank</div></div>`;
+    }).join("");
+  }
+
+  // Every player the plan holds, by week: heatmap for starters, grey for the bench, edges where bought and sold.
+  function drawTable(plan, P, fix) {
+    const gws = plan.gws, weeks = plan.weeks;
+    const ids = [...new Set(weeks.flatMap((w) => w.playing))].map(Number);
+    const firstWeek = (id) => weeks.findIndex((w) => w.playing.includes(id));
+    const opening = new Set(plan.opening.squad);
+    const counted = (id, i) => {
+      const w = weeks[i];
+      if (!w.lineup.includes(id)) return 0;
+      return P(id).points[i] * (id === w.captain ? (w.chip === "tc" ? 3 : 2) : 1);
+    };
+    const totalOf = (id) => sum(gws.map((_, i) => counted(id, i)));
+    ids.sort((a, b) => "GDMF".indexOf(P(a).pos) - "GDMF".indexOf(P(b).pos) || (opening.has(b) - opening.has(a)) ||
+      firstWeek(a) - firstWeek(b) || totalOf(b) - totalOf(a));
+    // Colours on Projections' scale: every player's projection in these weeks, so a cell reads as it does there (a
+    // good asset stays green beside a better one). Only the squad's own starters if Projections' data is missing.
+    const all = fixtures ? gws.map((gw) => fixtures.rounds.indexOf(gw)).filter((j) => j >= 0)
+      .flatMap((j) => [...fixtures.byKey.values()].map((p) => p.points[j])) : [];
+    const scale = Heatmap.scale(all.length ? all : weeks.flatMap((w, i) => w.lineup.map((id) => P(id).points[i])));
+    const n = gws.length + 2;
+
+    let html = `<thead><tr><th class="name left fixed">Player</th>` +
+      weeks.map((w) => `<th class="wk fixed">GW${w.gw}${w.chip ? `<span class="s-th-chip">${esc(w.chip.toUpperCase())}</span>` : ""}</th>`).join("") +
+      `<th class="stat fixed" title="Points while starting, the captain's counted twice">Total</th></tr></thead><tbody>`;
+
+    let pos = null;
+    for (const id of ids) {
+      const p = P(id);
+      if (p.pos !== pos) { pos = p.pos; html += `<tr class="s-group"><td class="name left">${POS_NAMES[pos]}</td><td colspan="${n - 1}"></td></tr>`; }
+      html += `<tr><td class="name left"><span class="nm">${esc(p.name)}</span><span class="sub">${esc(p.team)} · ${money(p.now)}</span></td>`;
+      weeks.forEach((w, i) => {
+        if (!w.playing.includes(id)) { html += `<td class="s-off"></td>`; return; }
+        const f = fix(id, i);
+        const classes = [];
+        if (w.chip !== "fh") {
+          if (w.in.includes(id)) classes.push("s-buy");
+          const next = weeks[i + 1];
+          if (next && next.chip !== "fh" && next.out.includes(id)) classes.push("s-sell");
+          if (next && next.chip === "fh" && weeks[i + 2] && weeks[i + 2].out.includes(id)) classes.push("s-sell");  // sold after the Free Hit
+        }
+        const v = p.points[i];
+        const blank = f && f.count === 0;
+        const dgw = f && f.count > 1 ? `<sup class="dgw">×${f.count}</sup>` : "";
+        const mark = id === w.captain ? (w.chip === "tc" ? "TC" : "C") : id === w.vice ? "V" : "";
+        const tip = f ? (f.opponents.join(", ") || "No fixture") : "";
+        const starting = w.lineup.includes(id);
+        if (!starting) classes.push("s-bench");
+        const style = starting ? ` style="background:${Heatmap.colour(v, scale)}"` : "";
+        html += `<td class="${classes.join(" ")}" title="${esc(tip)}"${style}>${blank ? "–" : v.toFixed(1)}${dgw}` +
+          `${mark ? `<b class="s-cv">${mark}</b>` : ""}</td>`;
+      });
+      html += `<td class="total">${totalOf(id).toFixed(1)}</td></tr>`;
+    }
+    const total = sum(weeks.map((w) => w.xp)), base = sum(weeks.map((w) => w.baseline_xp));
+    html += `</tbody><tfoot>` +
+      `<tr><td class="name left"><b>Team xP</b><span class="sub">after hits</span></td>${weeks.map((w) => `<td><b>${w.xp.toFixed(1)}</b></td>`).join("")}<td class="total">${total.toFixed(1)}</td></tr>` +
+      `<tr><td class="name left">No transfers</td>${weeks.map((w) => `<td class="label">${w.baseline_xp.toFixed(1)}</td>`).join("")}<td class="total">${base.toFixed(1)}</td></tr>` +
+      `<tr><td class="name left">Gain</td>${weeks.map((w) => { const d = w.xp - w.baseline_xp; return `<td class="${d >= 0 ? "up" : "down"}">${signed(d)}</td>`; }).join("")}` +
+      `<td class="total ${total - base >= 0 ? "up" : "down"}">${signed(total - base)}</td></tr></tfoot>`;
+    return html;
   }
 
   // ── Start ─────────────────────────────────────────────────────────────────
@@ -280,8 +438,8 @@
     if (state.error) { root.innerHTML = `<p class="note">The solver can't start: ${esc(state.error)}</p>`; return; }
     $("s-horizon").innerHTML = state.gws.map((w, i) => `<option value="${i + 1}" ${i + 1 === state.horizon ? "selected" : ""}>` +
       `${i + 1} (GW${state.gws[0]}${i ? `–${w}` : ""})</option>`).join("");
-    $("s-mode").innerHTML = state.modes.map((m) => `<option value="${m.name}" ${m.name === state.default_mode ? "selected" : ""}>` +
-      `${m.name[0].toUpperCase()}${m.name.slice(1)}</option>`).join("");
+    mode = state.modes.some((m) => m.name === keep.get("solver.mode")) ? keep.get("solver.mode") : state.default_mode;
+    $("s-mode").innerHTML = state.modes.map((m) => `<button class="chip" role="radio" data-mode="${m.name}">${esc(modeName(m.name))}</button>`).join("");
     $("s-id").value = keep.get("solver.id") || "";
     root.querySelectorAll("[data-source]").forEach((b) => b.addEventListener("click", () => {
       source = b.dataset.source; keep.set("solver.source", source); drawSource();
@@ -289,7 +447,10 @@
     root.querySelectorAll("[data-load]").forEach((b) => b.addEventListener("click", loadTeam));
     $("s-id").addEventListener("keydown", (e) => { if (e.key === "Enter") loadTeam(); });
     $("s-horizon").addEventListener("change", () => { drawChips(); drawMoves(); });
-    $("s-mode").addEventListener("change", drawMode);
+    $("s-mode").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-mode]");
+      if (b) { mode = b.dataset.mode; keep.set("solver.mode", mode); drawMode(); }
+    });
     $("s-hold-pick").append(picker("Add a player to target or hold", addTo(hold, avoid, $("s-hold"), $("s-avoid"))));
     $("s-avoid-pick").append(picker("Add a player to avoid or sell", addTo(avoid, hold, $("s-avoid"), $("s-hold"))));
     for (const [box, ids] of [[$("s-hold"), hold], [$("s-avoid"), avoid]]) {
@@ -303,7 +464,6 @@
     $("s-cancel").addEventListener("click", () => post("/api/solver/cancel", {}).then(poll));
     drawSource(); drawChips(); drawMode(); drawMoves();
     drawChosen($("s-hold"), hold); drawChosen($("s-avoid"), avoid);
-    $("s-context").textContent = `Next deadline: GW${state.gws[0]}. Projections from the latest part 2.`;
     poll();  // a solve may already be running (e.g. after a page reload); a finished one is not shown
   }
   start();

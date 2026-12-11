@@ -92,14 +92,12 @@
       <div class="table-wrap"><table id="f-table" class="heat compact fixtures"></table></div>
     </section>
     <section id="view-solver" class="view">
-      <p class="note" id="s-context"></p>
       <div class="s-grid">
         <div class="controls s-card">
           <h2>Squad</h2>
           <div class="group chips">
             <button class="chip" data-source="id">FPL team ID</button>
             <button class="chip" data-source="json">Paste JSON</button>
-            <button class="chip" data-source="file">team_data.json</button>
           </div>
           <div id="s-src-id" class="s-src">
             <input id="s-id" type="search" inputmode="numeric" placeholder="Team ID" aria-label="FPL team ID">
@@ -110,10 +108,6 @@
           <div id="s-src-json" class="s-src" hidden>
             <textarea id="s-json" rows="6" placeholder="JSON in team_data.json's format (FPL's my-team page)" aria-label="Team JSON"></textarea>
             <button class="s-btn" data-load>Load</button>
-          </div>
-          <div id="s-src-file" class="s-src" hidden>
-            <button class="s-btn" data-load>Load team_data.json</button>
-            <p class="note">The repo's saved file; refused if it was saved before the last deadline.</p>
           </div>
           <div id="s-team-msg" class="s-notice" hidden></div>
           <div id="s-squad-wrap" hidden>
@@ -126,7 +120,7 @@
           <h2>Solve</h2>
           <div class="control-row">
             <label>Horizon <select id="s-horizon"></select></label>
-            <label>Mode <select id="s-mode"></select></label>
+            <span class="group chips" id="s-mode" role="radiogroup" aria-label="Solve mode"></span>
           </div>
           <p class="note" id="s-mode-note"></p>
           <h3>Chip weeks</h3>
@@ -151,9 +145,19 @@
       </div>
 
       <div id="s-result" hidden>
-        <h2 id="s-result-head"></h2>
-        <div id="s-waiting" class="s-waiting" hidden></div>
-        <iframe id="s-plans" title="Plans"></iframe>
+        <div class="s-result-head">
+          <h2 id="s-result-title"></h2>
+          <span class="label" id="s-result-meta"></span>
+        </div>
+        <div class="s-stats" id="s-stats"></div>
+        <div class="controls s-card s-now" id="s-now"></div>
+        <h2>Transfers, week by week</h2>
+        <div class="s-timeline" id="s-timeline"></div>
+        <h2>Squad, week by week</h2>
+        <p class="note s-legend">Coloured cells start, on the same colour scale as Projections (every player's projected points); grey cells are on the
+          bench. <b>C</b> captain (counts twice), <b>V</b> vice. A green edge marks a player bought that week, a red edge
+          the last week before the player is sold.</p>
+        <div class="table-wrap"><table id="s-plan" class="heat compact s-plan"></table></div>
       </div>
     </section>
   </main>
