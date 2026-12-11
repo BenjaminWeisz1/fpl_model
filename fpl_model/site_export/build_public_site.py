@@ -1,14 +1,19 @@
-"""Part 3, optional: build a copy of the website for Netlify without the Solver page.
+"""Part 3, optional: build a copy of the website for Netlify.
 
-    python -m fpl_model.site_export.build_public_site
+    python -m fpl_model.site_export.build_public_site [--no-solver]
 
 Run after run_site_export.py (it reads site/data/*.json, which part 3 writes). Writes data/site_public/, a plain
-static folder: index.html without the Solver tab, section and script, the three other assets, data/*.json, plus
-Netlify's _headers (no caching of the data, no search indexing) and robots.txt. Drag that folder onto Netlify, or
-run `netlify deploy --prod --dir data/site_public`; it is served at https://benjamins-fpl-model.netlify.app/. The Solver needs site/server.py and stays local.
+static folder: index.html, the assets, data/*.json, plus Netlify's _headers (no caching of the data, no search
+indexing) and robots.txt. Drag that folder onto Netlify, or run `netlify deploy --prod --dir data/site_public`; it is
+served at https://benjamins-fpl-model.netlify.app/.
 
-Fails loudly if index.html no longer has the Solver pieces it removes, so a layout change can't ship them silently.
+The Solver tab is kept when the Solver is on Google Cloud Run (§283): tools/deploy_solver.py writes the two services'
+addresses to data/cloud/solver_api.json, and this build puts them in the page as window.SOLVER_API, which solver.js
+calls instead of site/server.py. Without that file, or with --no-solver, the Solver tab, section and script are removed,
+and the build fails loudly if index.html no longer has the pieces it removes, so a layout change can't ship them
+silently.
 """
+import json
 import re
 import shutil
 import sys
@@ -17,6 +22,8 @@ from fpl_model import paths
 
 OUT = paths.DATA / "site_public"
 ASSETS = ["style.css", "heatmap.js", "app.js"]
+SOLVER_ASSET = "solver.js"
+SOLVER_API_FILE = paths.CLOUD / "solver_api.json"
 
 # (label, pattern) pairs; each must match exactly once in index.html.
 SOLVER_PARTS = [
@@ -24,6 +31,7 @@ SOLVER_PARTS = [
     ("view section", re.compile(r'[ \t]*<section id="view-solver".*?</section>\n', re.S)),
     ("script tag", re.compile(r'[ \t]*<script src="solver\.js"></script>\n')),
 ]
+SOLVER_SCRIPT = re.compile(r'([ \t]*)<script src="solver\.js"></script>\n')
 
 HEADERS = """/data/*
   Cache-Control: no-cache
@@ -43,27 +51,51 @@ def strip_solver(html):
     return html
 
 
-def main():
+def add_solver_api(html, api):
+    """Return index.html with window.SOLVER_API (the cloud services' addresses) set just before solver.js loads."""
+    if set(api) != {"api", "solve"} or not all(str(u).startswith("https://") for u in api.values()):
+        raise SystemExit(f"{SOLVER_API_FILE}: expected https addresses for 'api' and 'solve', found {api}")
+    config = json.dumps({"api": api["api"].rstrip("/"), "solve": api["solve"].rstrip("/")})
+    html, n = SOLVER_SCRIPT.subn(lambda m: f"{m.group(1)}<script>window.SOLVER_API = {config};</script>\n{m.group(0)}", html)
+    if n != 1:
+        raise SystemExit(f"index.html: expected one solver.js script tag, found {n}")
+    return html
+
+
+def solver_api():
+    """The deployed services' addresses, or None when the Solver isn't on Cloud Run."""
+    if not SOLVER_API_FILE.exists():
+        return None
+    record = json.loads(SOLVER_API_FILE.read_text(encoding="utf-8"))
+    return {"api": record["api"], "solve": record["solve"]}
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
     src = paths.SITE
     data_files = sorted((src / "data").glob("*.json"))
     if not data_files:
         raise SystemExit("site/data has no JSON: run `python run_site_export.py --no-serve` first")
+    api = None if "--no-solver" in argv else solver_api()
+    assets = ASSETS + ([SOLVER_ASSET] if api else [])
     # Overwrite in place: the repo sits in OneDrive, which locks a just-emptied folder while it syncs, so
     # deleting the tree fails (WinError 5). Only files left over from an earlier build are removed.
     (OUT / "data").mkdir(parents=True, exist_ok=True)
-    keep = {"index.html", "_headers", "robots.txt", *ASSETS, *(f"data/{f.name}" for f in data_files)}
+    keep = {"index.html", "_headers", "robots.txt", *assets, *(f"data/{f.name}" for f in data_files)}
     for old in OUT.rglob("*"):
         if old.is_file() and old.relative_to(OUT).as_posix() not in keep:
             old.unlink()
     html = (src / "index.html").read_text(encoding="utf-8")
-    (OUT / "index.html").write_text(strip_solver(html), encoding="utf-8", newline="\n")
-    for name in ASSETS:
+    html = add_solver_api(html, api) if api else strip_solver(html)
+    (OUT / "index.html").write_text(html, encoding="utf-8", newline="\n")
+    for name in assets:
         shutil.copy2(src / name, OUT / name)
     for f in data_files:
         shutil.copy2(f, OUT / "data" / f.name)
     (OUT / "_headers").write_text(HEADERS, encoding="utf-8", newline="\n")
     (OUT / "robots.txt").write_text(ROBOTS, encoding="utf-8", newline="\n")
-    print(f"Wrote {OUT} ({len(data_files)} data files). Deploy: netlify deploy --prod --dir \"{OUT}\"")
+    solver = f"with the Solver ({api['solve']})" if api else "without the Solver"
+    print(f"Wrote {OUT} ({len(data_files)} data files), {solver}. Deploy: netlify deploy --prod --dir \"{OUT}\"")
     return 0
 
 

@@ -1,7 +1,10 @@
 // Solver page (website_plan.md step 5, §228). Talks to site/server.py's /api/solver/* routes, which run
-// scripts/optimizer/solver_jobs.py: load a squad (FPL team ID, pasted JSON or team_data.json), pick the horizon, the
+// fpl_model/optimizer/solver_jobs.py: load a squad (FPL team ID, pasted JSON or team_data.json), pick the horizon, the
 // solve mode and any fixed chip weeks or forced decisions, run one background solve, and draw the replay-checked plan
 // (plan.json, §282): the coming gameweek's moves and XI, then every week's squad as a heatmap.
+// On the public site (§283) build_public_site sets window.SOLVER_API = {api, solve}: the two Cloud Run services
+// (fpl_model/optimizer/cloud_service.py). A solve there is one streamed request (NDJSON events) instead of a background
+// job and polling; closing it (Cancel, or leaving the page) stops the solve.
 "use strict";
 
 (function () {
@@ -15,8 +18,11 @@
     get(k) { try { return localStorage.getItem(k); } catch { return null; } },
     set(k, v) { try { localStorage.setItem(k, v); } catch { /* storage off */ } },
   };
-  const post = (path, body) => fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
+  const API = window.SOLVER_API || null;  // the cloud services on the public site; null on the local site
+  const url = (path) => (API ? (path === "/api/solver/solve" ? API.solve : API.api) : "") + path;
+  const post = (path, body) => fetch(url(path), { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) })
     .then((r) => r.json());
+  const UNREACHABLE = "The solver couldn't be reached, or every solver is busy. Try again in a few minutes.";
 
   let state = null;       // /api/solver/state
   let loaded = null;      // /api/solver/team result
@@ -26,6 +32,7 @@
   let mode = null;        // the chosen solve mode
   let drawn = null;       // the finished run whose plan is on screen ("started:status")
   let following = false;  // a run started, or seen running, since this page opened; the page opens blank otherwise
+  let streaming = null;   // the cloud solve's AbortController while it runs
 
   const player = (id) => state.players.find((p) => p.id === id);
   const label = (p) => `${p.name} (${p.team} ${p.pos})`;
@@ -182,6 +189,7 @@
     const chips = Object.fromEntries(state.chips.map((c) => [c.key, $(`s-chip-${c.key}`).value ? Number($(`s-chip-${c.key}`).value) : null]));
     const body = { team: loaded.team, horizon: Number($("s-horizon").value), mode, chips,
                    hold, avoid, moves: moves.map((m) => ({ ...m })) };
+    if (API) { runStream(body); return; }
     const result = await post("/api/solver/solve", body);
     if (!result.ok) { notice("s-run-msg", result.message); return; }
     $("s-result").hidden = true;
@@ -189,6 +197,57 @@
     following = true;
     poll();
     setTimeout(() => $("s-progress").scrollIntoView({ behavior: "smooth", block: "start" }), 300);
+  }
+
+  // The cloud solve: one request whose response streams start / progress / ping / done / failed events (cloud_service.py).
+  // The page keeps its own job record in the shape drawJob() reads from the local server's polling.
+  async function runStream(body) {
+    const controller = new AbortController();
+    streaming = controller;
+    const m = state.modes.find((x) => x.name === body.mode);
+    const job = { status: "running", mode: body.mode, horizon: body.horizon, started: Date.now() / 1000, elapsed_s: 0,
+                  limit_s: m.limit_s, progress: "connecting to the solver" };
+    $("s-result").hidden = true;
+    drawn = null;
+    following = true;
+    drawJob(job);
+    setTimeout(() => $("s-progress").scrollIntoView({ behavior: "smooth", block: "start" }), 300);
+    const tick = setInterval(() => { job.elapsed_s = Math.round(Date.now() / 1000 - job.started); drawJob(job); }, 1000);
+    try {
+      const response = await fetch(url("/api/solver/solve"), { method: "POST", headers: { "Content-Type": "application/json" },
+                                                                body: JSON.stringify(body), signal: controller.signal });
+      if (!response.ok) {
+        const reply = await response.json().catch(() => ({}));
+        throw new Error(reply.message || (response.status === 429 ? UNREACHABLE : `The solver answered HTTP ${response.status}.`));
+      }
+      const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+      let buffer = "";
+      for (;;) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        buffer += value;
+        let end;
+        while ((end = buffer.indexOf("\n")) >= 0) {
+          const line = buffer.slice(0, end).trim();
+          buffer = buffer.slice(end + 1);
+          if (!line) continue;
+          const event = JSON.parse(line);
+          if (event.event === "start") job.limit_s = event.limit_s;
+          else if (event.event === "progress") job.progress = event.text;
+          else if (event.event === "done") Object.assign(job, { status: "done", plan: event.plan });
+          else if (event.event === "failed") Object.assign(job, { status: "failed", message: event.message });
+        }
+      }
+      if (job.status === "running") Object.assign(job, { status: "failed", message: "The connection to the solver closed before the plan arrived." });
+    } catch (error) {
+      Object.assign(job, { status: "failed", message: controller.signal.aborted ? "Cancelled." : error instanceof TypeError ? UNREACHABLE : error.message });
+    } finally {
+      clearInterval(tick);
+      streaming = null;
+    }
+    job.finished = Date.now() / 1000;
+    job.elapsed_s = Math.round(job.finished - job.started);
+    drawJob(job);
   }
 
   function poll() {
@@ -237,11 +296,15 @@
   }
 
   async function showPlan(job) {
-    let plan;
+    let plan = job.plan;  // the cloud solve's plan came in its stream
     try {
-      const [response] = await Promise.all([fetch("/api/solver/plan", { cache: "no-store" }), loadFixtures()]);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      plan = await response.json();
+      if (plan) {
+        await loadFixtures();
+      } else {
+        const [response] = await Promise.all([fetch("/api/solver/plan", { cache: "no-store" }), loadFixtures()]);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        plan = await response.json();
+      }
     } catch (error) {
       notice("s-run-msg", `The plan could not be read: ${error.message}`);
       return;
@@ -430,9 +493,10 @@
   // ── Start ─────────────────────────────────────────────────────────────────
   async function start() {
     try {
-      state = await (await fetch("/api/solver/state", { cache: "no-store" })).json();
+      state = await (await fetch(url("/api/solver/state"), { cache: "no-store" })).json();
     } catch (error) {
-      root.innerHTML = `<p class="note">The Solver needs the site's server (python run_site.py): ${esc(error.message)}</p>`;
+      root.innerHTML = API ? `<p class="note">The solver service can't be reached just now; try again later.</p>`
+        : `<p class="note">The Solver needs the site's server (python run_site.py): ${esc(error.message)}</p>`;
       return;
     }
     if (state.error) { root.innerHTML = `<p class="note">The solver can't start: ${esc(state.error)}</p>`; return; }
@@ -461,10 +525,10 @@
     }
     $("s-add-move").addEventListener("click", () => { moves.push({ gw: weeks()[0], out: null, in: null }); drawMoves(); });
     $("s-run").addEventListener("click", run);
-    $("s-cancel").addEventListener("click", () => post("/api/solver/cancel", {}).then(poll));
+    $("s-cancel").addEventListener("click", () => (API ? streaming && streaming.abort() : post("/api/solver/cancel", {}).then(poll)));
     drawSource(); drawChips(); drawMode(); drawMoves();
     drawChosen($("s-hold"), hold); drawChosen($("s-avoid"), avoid);
-    poll();  // a solve may already be running (e.g. after a page reload); a finished one is not shown
+    if (!API) poll();  // a solve may already be running (e.g. after a page reload); a finished one is not shown
   }
   start();
 })();
