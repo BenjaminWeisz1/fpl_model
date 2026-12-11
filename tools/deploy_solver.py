@@ -128,7 +128,9 @@ def deploy():
         gcloud(*deploy_args(name, image))
         urls[name] = gcloud("run", "services", "describe", name, f"--region={REGION}", "--format=value(status.url)",
                             capture=True)
-    record = {"api": urls["fpl-solver-api"], "solve": urls["fpl-solver-run"], "image": image, "gameweek": gameweek,
+    run = SERVICES["fpl-solver-run"]
+    record = {"api": urls["fpl-solver-api"], "solve": urls["fpl-solver-run"],
+              "solves_at_once": run["max_instances"] * run["concurrency"], "image": image, "gameweek": gameweek,
               "deployed_utc": datetime.now(UTC).strftime("%Y-%m-%d %H:%M")}
     RECORD.parent.mkdir(parents=True, exist_ok=True)
     RECORD.write_text(json.dumps(record, indent=2), encoding="utf-8")

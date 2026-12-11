@@ -17,7 +17,8 @@ is NDJSON, one JSON object a line, each with "event" and "elapsed_s":
     ping      {}                  after KEEPALIVE_S without another event, so no proxy closes a quiet connection
     done      {"plan"}            the replay-checked plan.json (replay_plans.site_plan), as the local page draws it
     failed    {"message"}
-Closing the request cancels the solve: the next write fails, and the solver's whole process group is killed.
+Closing the request cancels the solve: before each event the service checks whether the client has closed its side
+(at least every KEEPALIVE_S), and if so the solver's whole process group is killed.
 
 Each solve runs run_optimizer.py and then replay_plans.py in its own temporary folder (on Cloud Run /tmp is memory and
 counts toward the container's memory; the files are small), stopped at solve_modes.time_limit(mode), which the image
@@ -26,14 +27,16 @@ a Deep plan still unproven then is kept and marked, as on the local site (§277)
 a second one gets 429 here, as it does from Cloud Run when every solver container is busy.
 
 Request bodies (team IDs, pasted squads) are never logged, and nothing a solve prints goes to the service's log: it goes
-only to the request's own stream. CORS allows only ALLOWED_ORIGINS. SOLVER_SERVICE_ROLE picks which routes the service
+only to the request's own stream. The log gets one line per solve (log_solve: mode, horizon, outcome, seconds). CORS allows only ALLOWED_ORIGINS. SOLVER_SERVICE_ROLE picks which routes the service
 answers, so one image serves both Cloud Run services: "solve" for the solver containers, "api" for the quick calls.
 """
 import contextlib
 import json
 import os
 import queue
+import select
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -53,7 +56,7 @@ ALLOWED_ORIGINS = (
 KEEPALIVE_S = 10
 MAX_BODY = 1_000_000
 KEEP_LINES = 40
-BUSY_MESSAGE = "The solver is busy with another solve. Try again in a few minutes."
+BUSY_MESSAGE = "The solver is busy: two solves can run at a time and both are in use. Try again in a few minutes."
 SOLVE_ROUTE = "/api/solver/solve"
 API_ROUTES = ("/api/solver/state", "/api/solver/team")
 STOPPED = "stopped"  # run_step's code when the deadline killed the step
@@ -181,6 +184,13 @@ def allowed(path, role=None):
     return False
 
 
+def log_solve(body, outcome, started):
+    """One log line per solve: its mode, horizon, outcome and duration. Nothing else from the request."""
+    mode = body.get("mode") if body.get("mode") in solve_modes.MODES else "?"
+    horizon = body.get("horizon") if isinstance(body.get("horizon"), int) else "?"
+    print(f"solve: {mode}, {horizon} weeks, {outcome} after {time.monotonic() - started:.0f} s", flush=True)
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"   # chunked responses for the stream
     server_version = "fpl-solver"
@@ -263,12 +273,25 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._solve(body)
 
+    def _client_gone(self):
+        """True once the client has closed its side. A proxy in between (Docker's port forwarding; possibly Cloud Run's
+        front end) passes the close on as a half-close, after which writes still succeed, so a failed write alone
+        never notices it: an end-of-stream on the request's socket does."""
+        try:
+            readable, _, _ = select.select([self.connection], [], [], 0)
+            return bool(readable) and self.connection.recv(1, socket.MSG_PEEK) == b""
+        except (OSError, ValueError):
+            return True
+
     def _chunk(self, event):
+        if self._client_gone():
+            raise ConnectionAbortedError("the client closed the request")
         data = (json.dumps(event) + "\n").encode("utf-8")
         self.wfile.write(f"{len(data):X}\r\n".encode("ascii") + data + b"\r\n")
         self.wfile.flush()
 
     def _solve(self, body):
+        started = time.monotonic()
         if not _SOLVE_LOCK.acquire(blocking=False):
             return self._json({"ok": False, "busy": True, "message": BUSY_MESSAGE}, 429)
         try:
@@ -278,11 +301,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Transfer-Encoding", "chunked")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            solve_stream(body, self._chunk)
+            last = solve_stream(body, self._chunk)
+            log_solve(body, last["event"], started)
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             self.close_connection = True   # the client left; solve_stream has already killed the solver
+            log_solve(body, "cancelled (the client left)", started)
         finally:
             _SOLVE_LOCK.release()
 

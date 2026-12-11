@@ -41,7 +41,8 @@ RUN_FILES = ("plan_*.csv", "solver_summary.json", "plans.md", "plans.html", "pla
 
 def mode_info():
     return [{"name": m, "measured": solve_modes.MEASURED[m],
-             "plans": solve_modes.solver_options(m)["num_iterations"], "limit_s": solve_modes.time_limit(m)}
+             "plans": solve_modes.solver_options(m)["num_iterations"], "limit_s": solve_modes.time_limit(m),
+             "solver_s": solve_modes.solver_options(m)["secs"]}
             for m in solve_modes.MODES]
 
 

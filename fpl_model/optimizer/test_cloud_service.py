@@ -161,7 +161,10 @@ def test_http_refuses_other_origins_and_a_second_solve(server):
         assert response.status == 429 and json.loads(response.read())["busy"]
 
 
-def test_http_disconnect_kills_the_solver(server, monkeypatch):
+@pytest.mark.parametrize("how", ["close", "half-close"])
+def test_http_disconnect_kills_the_solver(server, monkeypatch, how):
+    """A client that closes the connection, or (as a proxy such as Docker's port forwarding passes a close on) only
+    its sending side, cancels the solve."""
     folders = []
 
     def keep(folder):
@@ -180,10 +183,15 @@ def test_http_disconnect_kills_the_solver(server, monkeypatch):
         if folders and (folders[0] / "child").exists() and b"ping" in received:
             break
     assert b"plan 1 started" in received
-    sock.close()
+    if how == "close":
+        sock.close()
+    else:
+        sock.shutdown(socket.SHUT_WR)   # writes to this socket would still succeed
     for _ in range(100):   # the server notices at its next ping and kills the solver; the lock is then free
         if not cloud_service._SOLVE_LOCK.locked():
             break
         time.sleep(0.1)
     assert not cloud_service._SOLVE_LOCK.locked()
     assert not folders[0].exists() or not (beating(folders[0] / "parent") or beating(folders[0] / "child"))
+    if how == "half-close":
+        sock.close()
