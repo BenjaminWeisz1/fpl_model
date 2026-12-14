@@ -11,7 +11,7 @@ stay here as the record of what was tried.
 | Folder | What it tests |
 |---|---|
 | `team_ratings/` | Alternative team-rating models (Kalman filter, Elo and odds priors, promoted-team learning, Dixon-Coles), money priors, red-card factors, manager tenures, and the out-of-time harness `evaluate_team_ratings_oot.py` that the others share |
-| `player_ratings/` | The goal/assist rating loop: learning rates, priors for new arrivals, youth and returning players, position effects, opponent adjustments, calibration of FPL-era expected assists |
+| `player_ratings/` | The goal/assist rating loop: learning rates, priors for new arrivals, youth and returning players, position effects, opponent adjustments, calibration of FPL-era expected assists. `group_scoring.py` scores any candidate by position, era and career stage, so a gain in one group can't hide a loss in another |
 | `defcon/` | The defensive-contribution classifiers: monotonic constraints, feature sets, recency, opponent effects, calibration |
 | `bonus/` | The bonus-points simulation: accounting checks, pass bands, FPL-only assists, team-goal coherence, keeper bonus |
 | `assemble/` | Points assembly: keeper saves and shots, team coherence, error breakdowns by player and component |
