@@ -15,7 +15,10 @@ ship.
 
 Two services from one image (SERVICES): fpl-solver-run takes the long solves, one per container; fpl-solver-api answers
 the quick state and team calls, so they never wait for a solver container. --max-instances caps how many containers
-each may run at once, which caps the bill (user decision 2026-12-11: the only spending control). The Artifact Registry
+each may run at once, which caps the bill. Beside it (user decisions 2026-12-11/12, set in the console, not here): the
+project's Cloud Run CPU quota in REGION is 9,000 milli-vCPU, room for a new revision to start beside the old one (6,000
+made a redeploy fail while containers were warm), and an enforced monthly spend cap on Cloud Run pauses the services
+when reached (a deploy then fails until the cap is lifted). The Artifact Registry
 repository keeps the newest KEEP_IMAGES images. Needs the gcloud CLI, signed in, with the project and region set
 (gcloud config set project ...; the repository is REPOSITORY in REGION).
 """
