@@ -69,8 +69,10 @@ A change to a production model has to earn its place. Before a test runs, the ex
 effect are written down. The candidate is then scored out of time (trained only on matches before the ones it
 predicts) against the incumbent, on the target that matters (for example the squared error of match npxG, or log loss
 on FPL's real defensive-contribution hits), with bootstrap intervals clustered by player. A candidate that misses its
-pre-registered bar is reported as a failure and not shipped. The experiments, including the many that failed, live in
-[`research/`](research/README.md).
+pre-registered bar is reported as a failure and not shipped. Goal/assist candidates are also scored separately by
+position, era and career stage, so a gain in one group can't hide a loss in another; a difference between groups is
+only a lead for a new pre-registered test, never a reason to adopt. The experiments, including the many that failed,
+live in [`research/`](research/README.md).
 
 Refactoring is checked differently: `tools/regression_check.py` runs every offline stage of the pipeline in a sandbox
 against frozen inputs and proves the outputs are unchanged, file by file.

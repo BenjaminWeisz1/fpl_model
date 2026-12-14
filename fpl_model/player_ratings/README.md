@@ -106,6 +106,12 @@ Validation and experiments are in `research/player_ratings/`: `validate_new_play
 - `validate_defender_npxg.py`: floors for defenders, adopted for centre-backs at 0.018.
 Earlier: `validate_position_alpha.py` (a floor per position, failed) and `diagnose_set_pieces.py` (the set-piece
 share).
+Tested since and not adopted: the team's strength relative to the season's average team in the priors and the loop,
+a factor for players who move between Premier League clubs, an own-team attack term in the prediction, and a
+learning rate that grows with the time since a player's last match (every gap, in-season gaps only, a boost at the
+start of a season, and only breaks longer than a week): counting matches was never beaten. Their scripts and logs
+are in the local validation folder, which isn't published. `group_scoring.py` scores any candidate by position, era
+and career stage alongside its all-rows result.
 
 Output: `data/current/state/player_goal_assist_ratings.csv`.
 
