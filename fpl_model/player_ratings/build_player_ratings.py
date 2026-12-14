@@ -458,7 +458,7 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
     1 re-derives past matches' goals, penalties and red-card npxG and re-pulls gameweeks FPL hasn't checked yet
     (§266), and transfers.csv is edited by hand. Updating only the new matches would mix old and new versions of
     those inputs. It would also need the loop's state (match counts, career totals) saved between runs, which the
-    output doesn't hold. A full replay takes about 2 minutes, and its output depends only on the input files.
+    output doesn't hold. A full replay takes about 30 seconds, and its output depends only on the input files.
 
     Args:
         player_stats: prepare_player_stats' rows.
@@ -487,8 +487,12 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
     last_group = {}                     # player -> group of his last match with a slot
     entrant_states = {}                 # player -> entrant position-update state
     n_shifted = 0
+    # Lookups built once: scanning the tables on every row took most of the run.
+    second_season_keys = set(zip(second_season_df["Player"], second_season_df["Season"]))
+    firsts = player_stats.drop_duplicates(["Player", "Season"])
+    first_match_id = dict(zip(zip(firsts["Player"], firsts["Season"]), firsts["MatchID"]))
 
-    for _, row in player_stats.iterrows():
+    for row in player_stats.to_dict("records"):
         minutes = row.get("Minutes", 0)
         if minutes <= 0:
             continue
@@ -501,14 +505,13 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
         xag90 = (row.get("xAG", 0.0) or 0.0) * 90.0 / minutes
         season = row["Season"]
 
-        if ((second_season_df["Player"] == player) & (second_season_df["Season"] == season)).any():
-            player_season_matches = player_stats[(player_stats["Player"] == player) & (player_stats["Season"] == season)]
+        if (player, season) in second_season_keys:
             # A returner with no earlier rating (his first-stint transfers.csv row is missing) starts from his
             # 'second season' row alone.
-            if m_id == player_season_matches.iloc[0]["MatchID"] and player not in ratings:
+            if m_id == first_match_id[(player, season)] and player not in ratings:
                 print(f"WARNING: {player} ({season}) is a 'second season' row without an earlier rating; "
                       f"its prior is used as his starting rating")
-            elif m_id == player_season_matches.iloc[0]["MatchID"]:
+            elif m_id == first_match_id[(player, season)]:
                 prev_npxg_rating, prev_xag_rating = ratings[player]
                 initial_row = second_season_df[(second_season_df["Player"] == player)
                                                & (second_season_df["Season"] == season)]
