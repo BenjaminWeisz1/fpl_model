@@ -15,7 +15,7 @@ How the data is reached (FotMob's robots.txt disallows /api/* only; match and le
       the server, so it serves whichever meeting FotMob picks (§197). Every saved page is checked: matchId = the
       requested id, leagueId 47, finished, score = match_results.csv.
 
-Pages are cached verbatim under data/raw/fotmob/matches/<season>/<id>.html and never rewritten. Project matches
+Pages are cached verbatim under data/raw/fotmob/matches/<season>/<id>.html. Project matches
 come from match_results.csv and are paired with FotMob by (home, away) within the season, checked on the score.
 FotMob's `round` is not FPL's gameweek and is never used.
 
@@ -34,6 +34,14 @@ Back_Three and the FBref-style Position follow fetch_understat.py exactly (3+ DC
 Outputs (data/current/sourced/, rebuilt from the cache every run):
   * fotmob_match_positions.csv -- one row per player who played (starters + substitutes who came on)
   * fotmob_shots.csv           -- every shot, with minute (+ added time / 100), xG, situation, result
+
+Re-pull (user decision 2026-12-14, §290): FotMob may correct a page in the days after a match, as FPL does its
+figures, so pages are re-fetched on the same terms as fetch_gameweek_stats.py's provisional gameweeks (§266). Every
+gameweek on FPL's provisional list, or on this stage's own list (state/fotmob_provisional.json), has its pages
+fetched again each run; a gameweek leaves this stage's list after the first re-pull made once FPL has checked it. A
+re-fetched page whose parsed rows (positions, minutes, red cards, shots) differ replaces the cached one, which moves
+to <season>/superseded/<id>_<UTC stamp>.html; one that parses the same is not saved. Each change is printed. A failed
+re-pull keeps the cached page and the gameweek on the list.
 
 The stage stops (non-zero exit) when a played project match of the season has no valid page, so a FotMob
 outage cannot silently drop a round as the Understat outage did. FOTMOB_ALLOW_MISSING=1 lets it continue.
@@ -78,6 +86,11 @@ SHOTS_OUT = paths.current_file("fotmob_shots.csv", root=paths.CURRENT)
 CODES_FILE = paths.current_file("fpl_player_codes.csv", root=paths.CURRENT)
 OVERLAP_FILE = paths.RAW / "fotmob" / "understat_overlap_2026.csv"   # frozen; see freeze_overlap()
 RESULTS_FILE = paths.current_file("match_results.csv", root=paths.CURRENT)
+FIXTURES_FILE = paths.current_file("fixtures.csv", root=paths.CURRENT)
+PROVISIONAL_FILE = paths.current_file("fotmob_provisional.json", root=paths.CURRENT)
+FPL_PROVISIONAL_FILE = paths.current_file("gameweek_stats_provisional.json", root=paths.CURRENT)
+BOOTSTRAP_URL = "https://fantasy.premierleague.com/api/bootstrap-static/"
+SUPERSEDED = "superseded"
 PMS_FILE = paths.current_file("player_match_stats.csv", root=paths.CURRENT)
 
 TEAM_NAMES = {"Manchester United": "Manchester Utd", "Nottingham Forest": "Nott'ham Forest",
@@ -161,22 +174,84 @@ def check_page(props, match_id, score=None):
             raise ValueError(f"match {match_id} score {got!r} differs from match_results {score!r}")
 
 
-def fetch_page(match_id, season, score):
+def download_page(match_id, score):
     resp = requests.get(MATCH_URL.format(match_id), headers=HEADERS, timeout=40)
     resp.raise_for_status()
     check_page(page_props(resp.text), match_id, score)
+    return resp.text
+
+
+def fetch_page(match_id, season, score):
+    html = download_page(match_id, score)
     folder = season_dir(season)
     folder.mkdir(parents=True, exist_ok=True)
     tmp = folder / f"{match_id}.part"
-    tmp.write_text(resp.text, encoding="utf-8")
+    tmp.write_text(html, encoding="utf-8")
     tmp.replace(folder / f"{match_id}.html")
+
+
+# re-pull (§290)
+
+def load_gameweeks(path, season):
+    """A provisional list's gameweeks for this season ({"season": s, "gameweeks": [...]}, as fetch_gameweek_stats)."""
+    if not path.exists():
+        return set()
+    state = json.loads(path.read_text(encoding="utf-8"))
+    return set(state.get("gameweeks", [])) if state.get("season") == season else set()
+
+
+def save_gameweeks(path, season, gameweeks):
+    path.write_text(json.dumps({"season": season, "gameweeks": sorted(gameweeks)}, indent=2) + "\n", encoding="utf-8")
+
+
+def match_rounds(season):
+    """(home, away) -> gameweek, from fixtures.csv; a postponed match with no round is left out."""
+    f = pd.read_csv(FIXTURES_FILE, encoding="utf-8-sig")
+    f = f[(f["Season"] == season) & f["Round"].notna()]
+    return {(h.strip(), a.strip()): int(r) for h, a, r in zip(f["Home"], f["Away"], f["Round"], strict=True)}
+
+
+def parsed_rows(path, season):
+    """A page's parsed rows in a form two copies can be compared by."""
+    players, shots = parse_page(path, season)
+    key = lambda row: json.dumps(row, sort_keys=True, default=str)  # noqa: E731
+    return sorted(map(key, players)), sorted(map(key, shots))
+
+
+def describe_change(old, new):
+    """How two parses of one page differ, in a line."""
+    parts = []
+    for label, a, b in (("player rows", old[0], new[0]), ("shots", old[1], new[1])):
+        gone, added = len(set(a) - set(b)), len(set(b) - set(a))
+        if gone or added:
+            parts.append(f"{label}: {gone} changed or removed, {added} changed or added")
+    return "; ".join(parts)
+
+
+def repull_page(match_id, season, score, stamp):
+    """Fetch a cached page again; replace it only when its parsed rows differ. Returns a description or None."""
+    folder = season_dir(season)
+    cached = folder / f"{match_id}.html"
+    html = download_page(match_id, score)
+    tmp = folder / f"{match_id}.part"  # its stem is the match id, which parse_page checks
+    tmp.write_text(html, encoding="utf-8")
+    new, old = parsed_rows(tmp, season), parsed_rows(cached, season)
+    if new == old:
+        tmp.unlink()
+        return None
+    (folder / SUPERSEDED).mkdir(exist_ok=True)
+    cached.replace(folder / SUPERSEDED / f"{match_id}_{stamp}.html")
+    tmp.replace(cached)
+    return describe_change(old, new)
 
 
 def sync(season, offline=False):
     """Fetch every played project match without a valid cached page. Returns {(home, away): id} and the gaps."""
     fixtures = {(f["home"], f["away"]): f for f in league_fixtures(season, offline)}
     ids, missing, fetched = {}, [], 0
+    fetched_pairs, scores = set(), {}
     for home, away, score in played_project_matches(season):
+        scores[(home, away)] = score
         f = fixtures.get((home, away))
         if f is None:
             missing.append(f"{home} v {away}: not on the FotMob fixture list")
@@ -193,12 +268,60 @@ def sync(season, offline=False):
         try:
             fetch_page(f["id"], season, score)
             fetched += 1
+            fetched_pairs.add((home, away))
             ids[(home, away)] = f["id"]
             print(f"  fetched {home} v {away} ({f['id']})")
         except (requests.RequestException, ValueError) as exc:
             missing.append(f"{home} v {away}: {exc}")
     print(f"FotMob {season}: {fetched} new page(s); {len(ids)} matches with a page; {len(missing)} missing")
+    if not offline and season == CURRENT_SEASON:
+        repull(season, ids, scores, fetched_pairs, throttle=bool(fetched))
     return ids, missing
+
+
+def data_checked():
+    """{gameweek: FPL has checked its data}, or None when FPL doesn't answer."""
+    try:
+        resp = requests.get(BOOTSTRAP_URL, timeout=30)
+        resp.raise_for_status()
+        return {e["id"]: bool(e.get("data_checked")) for e in resp.json()["events"]}
+    except (requests.RequestException, ValueError, KeyError) as exc:
+        print(f"WARNING: FPL bootstrap unavailable ({exc}); FotMob re-pull skipped, its list kept")
+        return None
+
+
+def repull(season, ids, scores, fetched_pairs, throttle, checked=None, provisional_file=None, fpl_file=None):
+    """Re-fetch the pages of every provisional gameweek (see the module docstring) and update this stage's list."""
+    provisional_file = PROVISIONAL_FILE if provisional_file is None else provisional_file
+    fpl_file = FPL_PROVISIONAL_FILE if fpl_file is None else fpl_file
+    checked = data_checked() if checked is None else checked
+    if checked is None:
+        return
+    rounds = match_rounds(season)
+    listed = load_gameweeks(provisional_file, season) | load_gameweeks(fpl_file, season)
+    fetched_gws = {rounds[p] for p in fetched_pairs if p in rounds}
+    due = sorted((p for p in ids if rounds.get(p) in listed and p not in fetched_pairs), key=lambda p: (rounds[p], p))
+    failed, changed = set(), 0
+    stamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    for i, pair in enumerate(due):
+        if throttle or i:
+            time.sleep(THROTTLE_S)
+        try:
+            change = repull_page(ids[pair], season, scores[pair], stamp)
+        except (requests.RequestException, ValueError) as exc:
+            print(f"WARNING: re-pull of {pair[0]} v {pair[1]} failed ({exc}); cached page kept")
+            failed.add(rounds[pair])
+            continue
+        if change:
+            changed += 1
+            print(f"  FotMob corrected {pair[0]} v {pair[1]} (GW{rounds[pair]}): {change}")
+    if due:
+        print(f"FotMob re-pull: {len(due)} page(s) of GW{sorted({rounds[p] for p in due})}, {changed} changed")
+    still = {gw for gw in listed | fetched_gws if not checked.get(gw, False)} | failed
+    if still != load_gameweeks(provisional_file, season):
+        save_gameweeks(provisional_file, season, still)
+    if still:
+        print(f"FotMob gameweeks still provisional (re-pulled next run): {sorted(still)}")
 
 
 # parsing

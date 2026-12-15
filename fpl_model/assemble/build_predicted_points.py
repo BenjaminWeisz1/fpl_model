@@ -49,6 +49,8 @@ TEAM_RATINGS_HISTORY_FILE = paths.current_file("team_ratings_history.csv", root=
 OUT_FILE = paths.current_file("predicted_points.csv", root=paths.CURRENT)
 COMPONENTS_FILE = paths.current_file("predicted_components.csv", root=paths.CURRENT)
 from fpl_model.forecast_horizon import GAMEWEEKS  # noqa: E402  (the forecast window, set in one place)
+from fpl_model.league_rates import current_season  # noqa: E402
+from fpl_model.team_ratings.get_next_round import unplayed_before  # noqa: E402
 
 PTS_PER_GOAL = {"G": 10, "D": 6, "M": 5, "F": 4}
 CS_PTS = {"G": 4, "D": 4, "M": 1, "F": 0}
@@ -189,9 +191,14 @@ def main():
     missing_clubs = sorted(set(sim_features["Team"]) - set(club_played))
     if missing_clubs and club_played:
         print(f"WARNING: no league matches this season found for {missing_clubs}; club match counts from 1")
-    # Club match number of each fixture: matches played + its place among the club's forecast fixtures.
+    # Club match number of each fixture: matches played + matches still to come from before the window (a gameweek
+    # whose deadline passed before its last match, §290) + its place among the club's forecast fixtures.
+    pending = unplayed_before(paths.CURRENT, current_season(), int(sim_features["Round"].min()))
+    if pending:
+        print(f"Card bans: club match counts include matches still to play before the window: {pending}")
     fixtures = sim_features[["Team", "GW", "Round"]].drop_duplicates().sort_values(["Team", "Round", "GW"])
-    fixtures["_club_match"] = fixtures.groupby("Team").cumcount() + 1 + fixtures["Team"].map(club_played).fillna(0)
+    fixtures["_club_match"] = (fixtures.groupby("Team").cumcount() + 1 + fixtures["Team"].map(club_played).fillna(0)
+                               + fixtures["Team"].map(pending).fillna(0))
     club_match = sim_features[["Team", "GW", "Round"]].merge(fixtures, on=["Team", "GW", "Round"], how="left")["_club_match"]
     share = None
     if "cameo_minutes" in rates.attrs and ROLE_MIX == "forecast":

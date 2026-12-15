@@ -46,7 +46,7 @@ def check_minutes_round(first_round):
     rounds = sorted(int(c.split("_")[0]) for c in columns if re.match(r"^\d+_xMins$", c))
     if not rounds or rounds[0] != first_round:
         raise ValueError(f"minutes.csv starts at round {rounds[0] if rounds else None} but the forecast starts at "
-                         f"round {first_round}. Refresh minutes.csv, or run part 1 if the gameweek has finished.")
+                         f"round {first_round}. Refresh minutes.csv, or run part 1 if a deadline has passed since it ran.")
 
 
 def recorded_clock_scale(rows):

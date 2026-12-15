@@ -35,6 +35,19 @@ class PenaltyLogUnderstatTests(unittest.TestCase):
         self.assertEqual(len(add), 0)
         self.assertEqual([e["Player"] for e in extra], ["C"])
 
+    def test_a_corrected_penalty_is_held_not_counted_twice(self):
+        # The log has A scoring for X v Y; the source now says A missed it (a correction, §290).
+        add, extra, _ = plu.compare(log([(2026, "Home", "A", "X", "Y", True)]),
+                                    pens([(2026, "Home", "A", "X", "Y", False), (2026, "Away", "B", "Z", "W", True)]))
+        add, held = plu.hold_corrections(add, extra)
+        self.assertEqual(add["Player"].tolist(), ["B"])
+        self.assertEqual(held[["Player", "Scored"]].values.tolist(), [["A", False]])
+
+    def test_nothing_is_held_without_a_missing_log_row(self):
+        add, extra, _ = plu.compare(log([]), pens([(2026, "Home", "A", "X", "Y", True)]))
+        add, held = plu.hold_corrections(add, extra)
+        self.assertEqual((len(add), len(held)), (1, 0))
+
     def test_alias_names_count_as_logged(self):
         add, extra, _ = plu.compare(log([(2025, "Home", "Raúl Jiménez Rodríguez", "Fulham", "Burnley", True)]),
                                     pens([(2025, "Home", "Raúl Jiménez", "Fulham", "Burnley", True)]))

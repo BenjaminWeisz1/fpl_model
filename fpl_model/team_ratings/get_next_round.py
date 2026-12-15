@@ -1,21 +1,77 @@
 """
-Determines the next round to generate predictions for, based on what's
-actually been played in match_results.csv -- NOT fixtures.csv's own minimum,
-since fixtures.csv is a static full-season file that never changes.
+The first gameweek to forecast, and the matches still to be played.
 
-Importable by any script in the pipeline:
-    from get_next_round import get_next_round
+Two questions, answered separately since §290 (user decision 2026-12-14):
+  * get_next_round -- the forecast window's first gameweek: the first one whose deadline hasn't passed
+    (gameweek_deadlines.csv, refreshed by part 1). After a deadline its gameweek can no longer be changed, so the
+    forecasts move on even while its last matches are still to be played. Never earlier than the first round with an
+    unplayed match, and that round alone when the deadlines file is missing.
+  * first_unplayed_round / unplayed_before -- matches not yet played, wherever their gameweek's deadline is. The
+    predicted table and the card-ban match count need these, not the window.
+Once a gameweek's matches are all played both give the same round, so the outputs only differ between a deadline and
+that gameweek's last match.
+
+FPL_MODEL_NOW (config) pins the clock, so a rerun on frozen inputs sees the window they were frozen in.
+
+    from fpl_model.team_ratings.get_next_round import get_next_round
     next_round = get_next_round(data_dir, season=2026)
 """
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
 
-from fpl_model import paths
+from fpl_model import config, paths
 
 
-def get_next_round(data_dir: Path, season: int) -> int:
-    """Returns the next round number to predict: the first round with an
+def now_utc():
+    """The current time, or FPL_MODEL_NOW when set."""
+    pinned = config.get("FPL_MODEL_NOW")
+    return datetime.fromisoformat(pinned.replace("Z", "+00:00")) if pinned else datetime.now(UTC)
+
+
+def first_open_deadline(data_dir: Path, now=None):
+    """The first gameweek whose deadline is after `now`, or None when the deadlines file is missing or all have passed."""
+    file = paths.current_file("gameweek_deadlines.csv", root=data_dir)
+    if not file.exists():
+        return None
+    now = now or now_utc()
+    deadlines = pd.read_csv(file, encoding="utf-8-sig", dtype=str, keep_default_na=False)
+    open_gws = [int(g) for g, d in zip(deadlines["Gameweek"], deadlines["Deadline_UTC"], strict=True)
+                if d.strip() and datetime.fromisoformat(d.strip().replace("Z", "+00:00")) > now]
+    return min(open_gws) if open_gws else None
+
+
+def get_next_round(data_dir: Path, season: int, now=None) -> int:
+    """The forecast window's first gameweek: the first whose deadline hasn't passed, and no earlier than the first
+    round with an unplayed match (see the module docstring)."""
+    unplayed = first_unplayed_round(data_dir, season)
+    deadline = first_open_deadline(data_dir, now)
+    return unplayed if deadline is None else max(unplayed, deadline)
+
+
+def unplayed_before(data_dir: Path, season: int, round_num: int) -> dict:
+    """{team: matches in rounds before round_num not yet played}, e.g. a match still to come after its deadline."""
+    played, fixtures = _played_and_fixtures(data_dir, season)
+    keys = set(zip(played["Home"], played["Away"]))
+    late = fixtures[(fixtures["Round"] < round_num) & fixtures["Round"].notna()]
+    late = late[[(h, a) not in keys for h, a in zip(late["Home"], late["Away"], strict=True)]]
+    return pd.concat([late["Home"], late["Away"]]).value_counts().to_dict()
+
+
+def _played_and_fixtures(data_dir, season):
+    match_results = pd.read_csv(paths.current_file("match_results.csv", root=data_dir))
+    fixtures = pd.read_csv(paths.current_file("fixtures.csv", root=data_dir))
+    played = match_results[match_results["Season"] == season].copy()
+    fixtures = fixtures[fixtures["Season"] == season].copy()
+    for frame in (played, fixtures):
+        for side in ("Home", "Away"):
+            frame[side] = frame[side].str.strip()
+    return played, fixtures
+
+
+def first_unplayed_round(data_dir: Path, season: int) -> int:
+    """The first round with an
     unplayed fixture (§186). A rearranged match leaves an earlier round open,
     so one past the highest played round would skip rounds. A season with no
     played match starts at its first round; a finished season returns one past

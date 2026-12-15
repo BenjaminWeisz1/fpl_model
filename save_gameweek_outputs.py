@@ -11,7 +11,8 @@ Multiple runs create separate UTC-stamped revisions; no saved run is replaced.
 
 Folders are named <UTC stamp>_GWxx_<timing>_part<part>. The gameweek is the one the
 forecast is for: --gameweek when given (run_pre_deadline.py and run_post_gameweek.py
-pass theirs through), otherwise the round after the last with local results. Timing
+pass theirs through), otherwise the forecast window's first gameweek (the first whose deadline hasn't passed,
+get_next_round, §290). Timing
 is pre_deadline or after_deadline against gameweek_deadlines.csv, written by
 fetch_bootstrap.py, or deadline_unknown without it. Only a pre_deadline snapshot is a
 genuine forecast for prospective scoring. Saved before 2026-11-01, names lack the tag.
@@ -37,6 +38,7 @@ ROOT = paths.ROOT
 DATA = paths.CURRENT
 SNAPSHOTS = paths.SNAPSHOTS
 from fpl_model.league_rates import current_season  # noqa: E402
+from fpl_model.team_ratings.get_next_round import get_next_round  # noqa: E402
 
 CURRENT_SEASON = current_season()
 
@@ -104,10 +106,12 @@ def snapshot_plan(data, season, gameweek=None, part="all"):
                              on=["Season", "Home", "Away"], how="left")
     if played.Round.isna().any():
         raise ValueError("A completed match has no schedule mapping")
-    origin = int(played.Round.max())+1 if len(played) else 1
+    # The forecast window's first gameweek: the first whose deadline hasn't passed, so a gameweek whose last
+    # matches are still to come no longer holds it back (§290; the same rule as the forecasts, get_next_round).
+    origin = get_next_round(data, season)
     gameweek = origin if gameweek is None else gameweek
     if gameweek < origin:
-        raise ValueError(f"GW{gameweek} has started or passed according to local results; next origin is GW{origin}")
+        raise ValueError(f"GW{gameweek}'s deadline has passed or it has results; the forecast window starts at GW{origin}")
     target = fixtures[fixtures.Round.eq(gameweek)]
     if target.empty or target.duplicated(["Season", "Home", "Away"]).any():
         raise ValueError(f"No unambiguous fixtures for season {season}, GW{gameweek}")

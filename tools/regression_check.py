@@ -14,8 +14,10 @@ Typical use during a refactor:
     python tools/regression_check.py run                     # the working tree
     python tools/regression_check.py compare golden-base worktree
 
-Both runs read the same frozen inputs on the same day, so stages that look at the calendar or
-the clock affect both alike. Sandboxes live in %LOCALAPPDATA%/fpl_regression (outside OneDrive);
+Both runs read the same frozen inputs, and every stage sees the clock pinned to the moment they were frozen
+(FPL_MODEL_NOW, §290), so the forecast window, which follows the gameweek deadlines, is the one the inputs were frozen
+in, whatever the day of the run. Defcon models a run trains are copied back into the frozen cache, so the next run
+with the same defcon code loads them instead of retraining (~17 min). Sandboxes live in %LOCALAPPDATA%/fpl_regression (outside OneDrive);
 manifests and logs are kept in data/validation/regression_check/.
 """
 from __future__ import annotations
@@ -30,6 +32,7 @@ import subprocess
 import sys
 import tarfile
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pandas as pd
@@ -136,8 +139,15 @@ def _stage_list(box: Path) -> list[dict]:
     return [s for s in stages if Path(s["script"]).stem not in SKIPPED_STAGES]
 
 
+def frozen_now() -> str:
+    """When the inputs were frozen (FROZEN_AT.txt, local time), as ISO UTC for FPL_MODEL_NOW."""
+    local = datetime.strptime((FROZEN / "FROZEN_AT.txt").read_text(encoding="utf-8").strip(), "%Y-%m-%d %H:%M:%S")
+    return local.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _clean_env() -> dict:
     env = {k: v for k, v in os.environ.items() if not k.startswith(SWITCH_PREFIXES)}
+    env["FPL_MODEL_NOW"] = frozen_now()
     # Two forest workers instead of every core: each worker copies the training data, and a full-core
     # retrain ran the machine out of memory twice. Forest results do not depend on n_jobs.
     env.update(PYTHONIOENCODING="utf-8", PYTHONHASHSEED="0", MPLBACKEND="Agg", DEFCON_RF_N_JOBS="2")
@@ -205,10 +215,26 @@ def run(label: str | None, ref: str | None) -> None:
         "stages": [s["label"] for s in stages], "writes_to_linked_data": written, "files": {},
     }
     manifest["files"] = _sign_outputs(box)
+    kept = _keep_new_models(box)
+    if kept:
+        print(f"[{label}] {kept} newly trained defcon model(s) copied into the frozen cache")
     (STORE / f"manifest_{label}.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
     print(f"[{label}] {len(manifest['files'])} files signed, {time.time() - started:.0f} s total")
     if written:
         print(f"WARNING: {len(written)} files written into linked data folders, e.g. {written[:3]}")
+
+
+def _keep_new_models(box: Path) -> int:
+    """Copy cache files the run created into the frozen cache (keys are content hashes, so they never clash)."""
+    new = 0
+    if (box / "cache").exists():
+        for p in (box / "cache").rglob("*"):
+            target = FROZEN / "cache" / p.relative_to(box / "cache")
+            if p.is_file() and not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(p, target)
+                new += 1
+    return new
 
 
 def _sign_outputs(box: Path) -> dict:
@@ -281,6 +307,8 @@ def main() -> int:
     p_run = sub.add_parser("run")
     p_run.add_argument("--ref", help="git ref to build the sandbox from (default: the working tree)")
     p_run.add_argument("--label", help="name for this run (default: the ref, or 'worktree')")
+    p_run.add_argument("--inputs", type=Path, help="another frozen folder (current/, cache/, FROZEN_AT.txt) to run on, "
+                       "e.g. a part-played gameweek (default: frozen_inputs)")
     p_cmp = sub.add_parser("compare")
     p_cmp.add_argument("a")
     p_cmp.add_argument("b")
@@ -290,6 +318,9 @@ def main() -> int:
     if args.cmd == "freeze":
         freeze()
     elif args.cmd == "run":
+        if args.inputs:
+            global FROZEN
+            FROZEN = args.inputs.resolve()
         run(args.label, args.ref)
     elif args.cmd == "resign":
         resign(args.label)

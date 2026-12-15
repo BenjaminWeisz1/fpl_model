@@ -105,6 +105,20 @@ def compare(log, pens, id_col="MatchID_Understat", name_col="Understat_Player"):
     return pd.DataFrame(add), extra, unmapped
 
 
+MATCH = ["Season", "Team", "Opponent", "Venue"]
+
+
+def hold_corrections(add, extra):
+    """(additions to make, additions held): an addition in a match where the log also has a penalty the source no
+    longer shows is a correction (taker or outcome changed, e.g. by FotMob's re-pull, §290). Appending it would count
+    the penalty twice, so it is held and reported for a hand fix of penalty_log.csv."""
+    if not len(add) or not extra:
+        return add, add.iloc[0:0]
+    changed = {tuple(r[k] for k in MATCH) for r in extra}
+    held = add.apply(lambda r: tuple(r[k] for k in MATCH) in changed, axis=1)
+    return add[~held], add[held]
+
+
 def append_to_log(add, path=penalty_reconcile.PENALTY_LOG_FILE, id_col="MatchID_Understat"):
     raw = path.read_bytes()
     newline = "\r\n" if b"\r\n" in raw else "\n"
@@ -128,6 +142,11 @@ def main():
             ("Understat", understat_penalties(), "MatchID_Understat", "Understat_Player", ADDITIONS_FILE),
             ("FotMob", fotmob_penalties(), "MatchID_FotMob", "FotMob_Player", FOTMOB_ADDITIONS_FILE)):
         add, extra, unmapped = compare(log, pens, id_col, name_col)
+        add, held = hold_corrections(add, extra)
+        for r in held.itertuples():
+            print(f"WARNING: {source} now has {r.Season} {r.Venue} {r.Player} ({r.Team} v {r.Opponent}), "
+                  f"{'scored' if r.Scored else 'missed'}, {r.Minute}', where penalty_log.csv has a penalty it no longer "
+                  f"shows (below): not appended; correct penalty_log.csv by hand")
         print(f"{source} penalties found: {len(pens)}; to append to penalty_log.csv: {len(add)}")
         for r in add.itertuples():
             print(f"  + {r.Season} {r.Venue} {r.Player} ({r.Team} v {r.Opponent}), {'scored' if r.Scored else 'missed'}, {r.Minute}'")

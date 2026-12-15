@@ -1,14 +1,18 @@
 """
-Part 1 of the weekly pipeline -- run this as soon as a gameweek has finished.
+Part 1 of the weekly pipeline -- run it whenever matches have been played.
 
-Everything here depends only on what has already happened on the pitch, so it
-can run the moment the last match of the round is over:
+Everything here depends only on what has already happened on the pitch. It need not
+wait for a gameweek's last match: finished matches are taken in as they come (FPL's
+and FotMob's figures are re-pulled until FPL checks the gameweek), and once a
+deadline has passed the forecasts start at the next gameweek (§290). Rerun it as
+more matches finish:
 
     fetches -> team ratings -> player goal/assist ratings -> defcon
             -> player ratings export -> part-1 heatmaps
 
-Part 2 (``run_pre_deadline.py``) is run later in the week, once the expected
-minutes and penalty-share inputs have settled.
+Part 2 (``run_pre_deadline.py``) follows, with minutes.csv and the penalty shares
+refreshed from FPL Review. If a deadline passes between the two, part 2 stops and
+asks for part 1 again, so both cover the same weeks.
 
 This is the slow half: the defcon stage trains its models (~20 min cold, ~6 min
 with a warm cache), so budget 25-35 minutes for a cold run.

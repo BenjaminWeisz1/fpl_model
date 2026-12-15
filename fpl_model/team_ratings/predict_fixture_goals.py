@@ -35,7 +35,7 @@ def main():
     next_round = get_next_round(_DATA, CURRENT_SEASON)
     target_rounds = list(range(next_round, next_round + NEXT_N_ROUNDS))
     fixtures = fixtures[(fixtures["Season"] == CURRENT_SEASON) & fixtures["Round"].isin(target_rounds)].copy()
-    print(f"Next round from match_results.csv: {next_round}")
+    print(f"Forecast window starts at GW{next_round} (first gameweek whose deadline hasn't passed, §290)")
     print(f"Filtered to rounds {target_rounds}: {len(fixtures)} fixtures")
 
     rows = []

@@ -96,6 +96,7 @@ _CURRENT_FILE_GROUPS = {
         "vaastav_player_match_history.csv",
     },
     "state": {
+        "fotmob_provisional.json",
         "gameweek_stats_provisional.json",
         "new_player_priors.csv",
         "player_goal_assist_ratings.csv",

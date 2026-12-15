@@ -100,6 +100,10 @@ _SETTINGS = [
             "§27"),
     Setting("DEFCON_RF_N_JOBS", "int", -1, "random-forest fit parallelism (-1 = all cores; results do not change)",
             "§27"),
+    # the forecast window (fpl_model/team_ratings/get_next_round.py)
+    Setting("FPL_MODEL_NOW", "str", "",
+            "pin the clock (ISO UTC, e.g. 2026-12-08T11:47:43Z) for which gameweek deadlines have passed; "
+            "empty = now. tools/regression_check.py sets it to the freeze time", "§290"),
     # fetchers
     Setting("FOTMOB_ALLOW_MISSING", "bool", False, "continue part 1 when a FotMob match page is missing", "§197"),
     Setting("UNDERSTAT_THROTTLE", "float", 6.0, "seconds between Understat requests", "§37"),

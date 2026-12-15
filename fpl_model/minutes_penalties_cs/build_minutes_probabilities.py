@@ -27,7 +27,9 @@ sys.stdout.reconfigure(errors="replace")
 sys.stderr.reconfigure(errors="replace")
 
 from fpl_model.forecast_horizon import GAMEWEEKS  # noqa: E402  (the forecast window, set in one place)
+from fpl_model.league_rates import current_season  # noqa: E402
 from fpl_model.player_availability import status_conflicts  # noqa: E402
+from fpl_model.team_ratings.get_next_round import get_next_round  # noqa: E402
 
 MINUTES_FILE = paths.current_file("minutes.csv", root=paths.CURRENT)
 NAME_COL = "Name"
@@ -36,6 +38,21 @@ LOOKUP_FILE = paths.current_file("mins_lookup_table.csv", root=paths.CURRENT)
 PLAYERS_CURRENT_FILE = paths.current_file("players_current.csv", root=paths.CURRENT)
 
 OUT_FILE = paths.current_file("minutes_probabilities.csv", root=paths.CURRENT)
+DEFENSIVE_FILE = paths.current_file("predictions_defensive.csv", root=paths.CURRENT)
+FIXTURES_FILE = paths.current_file("fixtures.csv", root=paths.CURRENT)
+
+
+def check_window_since_part1():
+    """The forecast window's first gameweek, after checking part 1's defcon forecasts start there too: a deadline
+    passing between part 1 and part 2 moves the window, and the two parts would then cover different weeks (§290)."""
+    start = get_next_round(paths.CURRENT, current_season())
+    defensive = pd.read_csv(DEFENSIVE_FILE, encoding="utf-8-sig", usecols=["MatchID"])
+    fixtures = pd.read_csv(FIXTURES_FILE, encoding="utf-8-sig", usecols=["MatchID", "Round"])
+    first = int(defensive.merge(fixtures, on="MatchID", how="left")["Round"].min())
+    if first != start:
+        raise SystemExit(f"Part 1's defcon forecasts start at GW{first}, but the forecast window now starts at GW{start} "
+                         f"(a deadline has passed since part 1, or part 1 hasn't run since one): run part 1 again.")
+    return start
 
 
 def interpolate(xmins_series, lookup_x, lookup_y):
@@ -121,18 +138,15 @@ def main():
     out = minutes[['Pos', NAME_COL, 'Team']].copy()
     out = out.rename(columns={NAME_COL: 'Player'})
 
-    # fplreview labels xMins columns by actual round number (e.g. 3_xMins,
-    # 4_xMins, ... for rounds 3-12 when we're predicting the next 10 rounds).
-    # Detect these dynamically and map them to GW1-GW<HORIZON> in sorted order, so
-    # this script works regardless of which round the forecast starts at.
-    xmins_cols = sorted(
-        [c for c in minutes.columns if re.match(r'^\d+_xMins$', c)],
-        key=lambda c: int(c.split('_')[0])
-    )
-    if len(xmins_cols) < len(GAMEWEEKS):
-        raise ValueError(f"Expected {len(GAMEWEEKS)} xMins columns in minutes.csv, "
-                         f"found {len(xmins_cols)}: {xmins_cols}")
-    xmins_cols = xmins_cols[:len(GAMEWEEKS)]
+    # fplreview labels xMins columns by round number (16_xMins, ...). They are taken by round, from the forecast
+    # window's first gameweek (the first whose deadline hasn't passed, §290), and become GW1-GW<HORIZON>.
+    start = check_window_since_part1()
+    xmins_cols = [f"{start + i}_xMins" for i in range(len(GAMEWEEKS))]
+    absent = [c for c in xmins_cols if c not in minutes.columns]
+    if absent:
+        have = [c for c in minutes.columns if re.match(r'^\d+_xMins$', c)]
+        raise ValueError(f"minutes.csv lacks {absent} for the window GW{start}-GW{start + len(GAMEWEEKS) - 1} "
+                         f"(it has {have}): refresh it from FPL Review.")
     col_to_gw = dict(zip(xmins_cols, GAMEWEEKS))
     print(f"Detected xMins columns: {xmins_cols} -> GW{GAMEWEEKS[0]}-GW{GAMEWEEKS[-1]}")
 
