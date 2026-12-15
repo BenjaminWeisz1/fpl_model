@@ -1,10 +1,10 @@
-"""Preview the Netlify build on a phone, or at phone widths, before deploying it.
+"""Preview the public build on a phone, or at phone widths, before deploying it.
 
     python -m fpl_model.site_export.build_public_site     # first: rebuild data/site_public/ from site/
     python -u -X utf8 -m tools.preview_public_site         # this computer only
     python -u -X utf8 -m tools.preview_public_site --lan   # also your phone, on the same Wi-Fi
 
-Serves data/site_public/ (exactly what Netlify gets: no Solver) at http://127.0.0.1:8767/ and, with --lan, at this
+Serves data/site_public/ (exactly what Cloudflare Pages gets) at http://127.0.0.1:8767/ and, with --lan, at this
 computer's address on the home network, which it prints for the phone. Windows asks once whether Python may accept
 connections on private networks; allow it for the phone to connect. Nothing is published, and the server stops with
 Ctrl+C.
@@ -27,7 +27,7 @@ DEVICES = """<!doctype html><html lang="en"><head><meta charset="utf-8"><title>P
 body {{ margin: 12px; font: 13px system-ui, sans-serif; background: #ddd; }}
 .row {{ display: flex; gap: 16px; align-items: flex-start; }}
 iframe {{ height: 780px; border: 1px solid #888; border-radius: 12px; background: #fff; }}
-</style></head><body><p>Netlify build at phone widths (reload to see a new build). Page: {links}</p>
+</style></head><body><p>Public build at phone widths (reload to see a new build). Page: {links}</p>
 <div class="row">{frames}</div>
 <script>
 for (const a of document.querySelectorAll("a[data-hash]")) a.addEventListener("click", (e) => {{
@@ -74,7 +74,7 @@ def main(argv=None):
         return 1
     lan = "--lan" in argv
     server = ThreadingHTTPServer(("0.0.0.0" if lan else "127.0.0.1", PORT), partial(Handler, directory=str(FOLDER)))
-    print(f"Netlify build: http://127.0.0.1:{PORT}/   phone widths: http://127.0.0.1:{PORT}/devices", flush=True)
+    print(f"Public build: http://127.0.0.1:{PORT}/   phone widths: http://127.0.0.1:{PORT}/devices", flush=True)
     if lan:
         print(f"On your phone (same Wi-Fi): http://{lan_address()}:{PORT}/", flush=True)
     print("Ctrl+C to stop.", flush=True)

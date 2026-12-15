@@ -4,7 +4,7 @@ A Fantasy Premier League points-prediction pipeline. Every week it rates each Pr
 defence, rates every player's non-penalty goals, assists and defensive contributions, forecasts minutes, penalties,
 clean sheets and bonus points, and assembles them into expected FPL points per player for each of the next ten
 gameweeks. A transfer optimizer and a small website sit on top; the forecasts are published weekly at
-<https://benjamins-fpl-model.netlify.app/>. The aim is a forecast that is honest about what
+<https://benjamins-fpl-model.pages.dev/>. The aim is a forecast that is honest about what
 it knows: every model change is pre-registered and tested out of time against the model it would replace, and most
 candidates failed and were not adopted.
 
@@ -90,16 +90,21 @@ ruff check .
 The weekly run has three parts. They need the local `data/` folder (see below).
 
 ```
-python run_post_gameweek.py   # part 1, after a gameweek: fetches, team and player ratings, defcon (~25-35 min)
-python run_pre_deadline.py    # part 2, before the deadline: minutes, penalties, bonus, predicted points (~2 min)
+python run_post_gameweek.py   # part 1, whenever matches have been played: fetches, team and player ratings, defcon (~15-35 min)
+python run_pre_deadline.py    # part 2, after part 1: minutes, penalties, bonus, predicted points (~2 min)
 python run_site_export.py     # part 3: export the website data and serve it at http://127.0.0.1:8766/
 ```
+
+The forecasts start at the first gameweek whose deadline hasn't passed, so the three parts can run at any point in the
+week, also while a gameweek's last matches are still to be played: the matches already finished are taken in, the
+ones still to come stay in the predicted table, and the site drops each gameweek from its pages once its deadline
+passes.
 
 `python -u -X utf8 -m tools.deploy_solver` puts the Solver on Google Cloud Run with that week's projections: one
 service for the long solves (each solve is one streamed request, at most two containers at once) and one for the quick
 calls. `python -m fpl_model.site_export.build_public_site` then writes a static copy of the site to `data/site_public/`,
-with the Solver page calling those services (or without it, if the Solver isn't deployed); that folder is deployed to
-Netlify as the public site, <https://benjamins-fpl-model.netlify.app/>. `python run_site.py` reopens the local site
+with the Solver page calling those services (or without it, if the Solver isn't deployed); that folder is uploaded to
+Cloudflare Pages as the public site, <https://benjamins-fpl-model.pages.dev/>. `python run_site.py` reopens the local site
 without re-exporting.
 
 The exploratory charts (set pieces, keeper shot-stopping, finishing, home/away bias of teams and leading attackers) are not part of the weekly run; draw them on
