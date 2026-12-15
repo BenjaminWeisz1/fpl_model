@@ -20,6 +20,8 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 14px/1.4 syst
 .navbar .meta { margin-left: auto; font-size: 12px; color: #d6c4d9; }
 
 main { padding: 12px 16px 32px; }
+.updated { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
+.updated:empty { display: none; }
 .view { display: none; }
 .view.active { display: block; }
 .placeholder p { color: var(--muted); }

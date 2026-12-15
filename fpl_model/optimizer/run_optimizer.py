@@ -93,12 +93,21 @@ def build_projection(fpl, gws):
     points = pd.read_csv(paths.current_file("predicted_points.csv", root=_DATA), encoding="utf-8-sig")
     assert not points.duplicated(["Player", "Team"]).any()
     weeks = [int(c) for c in points.columns if c.isdigit()]
-    if weeks[0] != gws[0] or not set(gws) <= set(weeks):
+    if not set(gws) <= set(weeks):
         raise ValueError(f"predicted_points.csv covers GW{weeks}, the plan needs GW{gws}: run part 2 first.")
 
     current = pd.read_csv(paths.current_file("players_current.csv", root=_DATA), encoding="utf-8-sig")
     current = current[["Web_Name", "Raw_Web_Name", "Team_Short"]].drop_duplicates(["Web_Name", "Team_Short"])
     merged = points.merge(current, left_on=["Player", "Team"], right_on=["Web_Name", "Team_Short"], how="left", validate="1:1")
+    # A part 1 run after part 2 can rename a player (a namesake joined, so fetch_bootstrap gave both initials, §5.1):
+    # predicted_points still holds FPL's own name, which with the club is unique.
+    renamed = merged["Raw_Web_Name"].isna()
+    if renamed.any():
+        raw = current.drop_duplicates(["Raw_Web_Name", "Team_Short"], keep=False).set_index(["Raw_Web_Name", "Team_Short"])
+        keys = list(zip(merged.loc[renamed, "Player"], merged.loc[renamed, "Team"], strict=True))
+        found = [k in raw.index for k in keys]
+        merged.loc[renamed[renamed].index[found], "Raw_Web_Name"] = [k[0] for k, f in zip(keys, found, strict=True) if f]
+        merged.loc[renamed[renamed].index[found], "Team_Short"] = [k[1] for k, f in zip(keys, found, strict=True) if f]
 
     teams = {t["id"]: t["short_name"] for t in fpl["teams"]}
     types = {1: "G", 2: "D", 3: "M", 4: "F"}
@@ -115,7 +124,8 @@ def build_projection(fpl, gws):
 
     minutes = pd.read_csv(paths.current_file("minutes.csv", root=_DATA), encoding="utf-8-sig")
     minutes = minutes[minutes["BV"] != NOT_IN_FPL_BV]
-    assert len(minutes) == len(points) and minutes["ID"].is_unique
+    # minutes.csv may be newer than the projections and list players FPL added since; those have no points to plan with.
+    assert minutes["ID"].is_unique and set(merged["ID"]) <= set(minutes["ID"])
     merged = merged.merge(minutes[["ID", "Team", *[f"{w}_xMins" for w in gws]]], on="ID", how="left", suffixes=("", "_minutes"), validate="1:1")
     assert (merged["Team"] == merged["Team_minutes"]).all()
 
@@ -159,11 +169,42 @@ def check_team_fresh(saved, events, now=None):
                          f"UTC deadline; refresh it.")
 
 
-def plan_weeks(fpl, horizon=HORIZON):
+def forecast_start(data=None):
+    """The first gameweek of predicted_points.csv: the next gameweek when part 2 ran."""
+    data = _DATA if data is None else data
+    points = pd.read_csv(paths.current_file("predicted_points.csv", root=data), encoding="utf-8-sig", nrows=0)
+    return min(int(c) for c in points.columns if c.isdigit())
+
+
+def projected_weeks(data=None):
+    """The gameweeks both predicted_points.csv (points) and minutes.csv (xMins) cover."""
+    data = _DATA if data is None else data
+    points = pd.read_csv(paths.current_file("predicted_points.csv", root=data), encoding="utf-8-sig", nrows=0)
+    minutes = pd.read_csv(paths.current_file("minutes.csv", root=data), encoding="utf-8-sig", nrows=0)
+    xmins = {int(c.split("_")[0]) for c in minutes.columns if c.endswith("_xMins") and c.split("_")[0].isdigit()}
+    return sorted({int(c) for c in points.columns if c.isdigit()} & xmins)
+
+
+def plan_weeks(fpl, horizon=HORIZON, covered=None):
+    """FPL's next gameweek onwards, up to `horizon` weeks, cut to the weeks the projections cover.
+
+    Projections made before a deadline still serve after it: a deadline turns their first week into the past, so the
+    plan starts at FPL's next gameweek and runs for the weeks left (GW16-24 from a GW15-24 forecast) until part 2 is
+    rerun. This keeps the Solver working between a deadline and the next part 2 (user decision 2026-12-14).
+    """
     if not 1 <= horizon <= HORIZON:
         raise ValueError(f"Horizon {horizon} is outside 1-{HORIZON}.")
+    covered = set(projected_weeks() if covered is None else covered)
     next_gw = next(e["id"] for e in fpl["events"] if e["is_next"])
-    return list(range(next_gw, min(next_gw + horizon, LAST_GW + 1)))
+    if next_gw not in covered:
+        span = f"GW{min(covered)}-{max(covered)}" if covered else "no gameweeks"
+        raise ValueError(f"The projections cover {span}, not FPL's next gameweek GW{next_gw}: run part 2 first.")
+    gws = []
+    for gw in range(next_gw, min(next_gw + horizon, LAST_GW + 1)):
+        if gw not in covered:
+            break
+        gws.append(gw)
+    return gws
 
 
 def load_state(team_file=TEAM_FILE, horizon=HORIZON):

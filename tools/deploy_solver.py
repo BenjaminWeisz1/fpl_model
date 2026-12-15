@@ -6,7 +6,7 @@
 
 Run after part 2 (and part 3) each week: the image carries that week's projections, so a deploy is needed whenever
 they change. Then rebuild the public site (build_public_site keeps the Solver tab once data/cloud/solver_api.json
-exists) and deploy it to Netlify.
+exists) and upload it to Cloudflare Pages.
 
 The build folder holds only cloud/Dockerfile, cloud/requirements.txt, the fpl_model package (no tests or caches) and
 the three files the solver reads: predicted_points.csv, players_current.csv and minutes.csv. No other data goes up.
@@ -51,12 +51,17 @@ IGNORE = shutil.ignore_patterns("__pycache__", "test_*.py", "*.patch", ".cache",
 
 
 def check_projections():
-    """The projections must cover FPL's next gameweek (run part 2 first)."""
+    """The projections must cover FPL's next gameweek. Ones made before the latest deadline may ship (the Solver then
+    plans the weeks they still cover, run_optimizer.plan_weeks); the run says so."""
     from fpl_model.optimizer import run_optimizer
     fpl = run_optimizer.fetch(f"{run_optimizer.BASE_URL}/bootstrap-static/")
     gws = run_optimizer.plan_weeks(fpl)
     projection = run_optimizer.build_projection(fpl, gws)
     print(f"Projections: GW{gws[0]}-{gws[-1]}, {len(projection)} players")
+    first = run_optimizer.forecast_start()
+    if first < gws[0]:
+        print(f"NOTE: the projections start at GW{first}, before FPL's next gameweek GW{gws[0]}: the Solver plans "
+              f"{len(gws)} weeks until part 2 is rerun.")
     return gws[0]
 
 
@@ -139,7 +144,7 @@ def deploy():
     RECORD.write_text(json.dumps(record, indent=2), encoding="utf-8")
     print(f"Deployed {image}\n  solves: {record['solve']}\n  api:    {record['api']}\nWrote {RECORD}")
     smoke_test(record["api"])
-    print("Next: python -m fpl_model.site_export.build_public_site, then deploy data/site_public to Netlify.")
+    print("Next: python -m fpl_model.site_export.build_public_site, then upload data/site_public to Cloudflare Pages.")
 
 
 def run_local():

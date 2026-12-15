@@ -28,6 +28,27 @@ function showView() {
 }
 window.addEventListener("hashchange", showView);
 
+// ── Gameweeks whose deadline has passed ─────────────────────────────────────────────────────────────────────────
+// data/deadlines.json (fpl_model/site_export/deadlines.py) is rewritten by every public build, so a week drops off
+// Projections and Fixtures once its deadline passes, even before part 3 runs again. Without the file nothing drops.
+const deadlinesLoaded = fetchJson("data/deadlines.json").then((d) => d.deadlines).catch(() => ({}));
+const passed = (deadlines, round) => Boolean(deadlines[round]) && Date.parse(deadlines[round]) <= Date.now();
+// The weeks still to come, or every week if all have passed (an old export is better than an empty table).
+const openRounds = (rounds, deadlines) => {
+  const open = rounds.filter((r) => !passed(deadlines, r));
+  return open.length ? open : rounds;
+};
+
+// When the data was made, and whether a deadline has passed since (so that week's results aren't in it yet).
+function showUpdated(meta, deadlines) {
+  const made = new Date(meta.generated_utc);
+  if (Number.isNaN(made.getTime())) return;
+  const when = made.toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+  const since = meta.rounds.filter((r) => passed(deadlines, r) && Date.parse(deadlines[r]) > made.getTime());
+  document.getElementById("updated").textContent = `Updated ${when}` + (since.length
+    ? `, before the GW${since[since.length - 1]} deadline: its results and injuries aren't in yet.` : "");
+}
+
 // ── Hideable columns (weeks on Projections and Fixtures, stat columns on Player ratings) ────────────────────
 // Each hideable header carries a small × above its label. While any are hidden, the restore box lists them as
 // chips ("+ GW15"): click one to bring that one back, or "show all". Hidden weeks drop out of Total.
@@ -137,14 +158,14 @@ const STATS = {
   defcon:  { week: (v) => (v * 100).toFixed(0), total: (v) => v.toFixed(2), totalLabel: "Total" },
 };
 
-function projectionsPage(data) {
-  const rounds = data.meta.rounds;
+function projectionsPage(data, deadlines) {
+  const rounds = data.meta.rounds;  // every exported week; values are indexed by it
   const players = data.players;
   const prices = players.map((p) => p.price);
   const state = { stat: "points", search: "", sortKey: "total", sortAsc: false };
 
   const render = () => draw();
-  const weekKeys = rounds.map(String);
+  const weekKeys = openRounds(rounds, deadlines).map(String);
   // Any change of stat, filter or weeks returns the table to its default order, Total descending.
   const resort = () => { state.sortKey = "total"; state.sortAsc = false; draw(); };
   const weeks = hideable(weekKeys, document.getElementById("p-restore"), (k) => `GW${k}`, resort, null,
@@ -414,14 +435,15 @@ const FIXTURE_MODES = {
              note: "Opposition attack: the goals an average team would concede v that opponent at that venue, lower is easier (fixtures for defenders and keepers)." },
 };
 
-function fixturesPage(data) {
-  const rounds = data.meta.rounds;
+function fixturesPage(data, deadlines) {
+  const rounds = data.meta.rounds;  // every exported week; values are indexed by it
   const names = Object.fromEntries(data.ratings.map((r) => [r.team, r.name]));
   const modeSelect = document.getElementById("f-mode");
   modeSelect.innerHTML = Object.entries(FIXTURE_MODES).map(([k, m]) => `<option value="${k}">${m.label}</option>`).join("");
   modeSelect.addEventListener("change", () => draw());
-  const weeks = hideable(rounds.map(String), document.getElementById("f-restore"), (k) => `GW${k}`, () => draw(), null,
-    PHONE ? rounds.map(String).slice(PHONE_WEEKS) : []);
+  const weekKeys = openRounds(rounds, deadlines).map(String);
+  const weeks = hideable(weekKeys, document.getElementById("f-restore"), (k) => `GW${k}`, () => draw(), null,
+    PHONE ? weekKeys.slice(PHONE_WEEKS) : []);
   const table = document.getElementById("f-table");
   table.addEventListener("click", (e) => weeks.click(e));
 
@@ -465,7 +487,10 @@ const loadError = (ids, what) => (err) => {
       `<p class="note">Could not load the ${what} (${esc(err.message)}). Run <code>python run_site_export.py</code>.</p>`;
   }
 };
-fetchJson("data/projections.json").then(projectionsPage).catch(loadError(["view-projections"], "projections"));
+Promise.all([fetchJson("data/projections.json"), deadlinesLoaded])
+  .then(([data, deadlines]) => { showUpdated(data.meta, deadlines); projectionsPage(data, deadlines); })
+  .catch(loadError(["view-projections"], "projections"));
 fetchJson("data/ratings.json").then(ratingsPage).catch(loadError(["view-ratings"], "player ratings"));
-fetchJson("data/teams.json").then((data) => { teamsPage(data); fixturesPage(data); })
+Promise.all([fetchJson("data/teams.json"), deadlinesLoaded])
+  .then(([data, deadlines]) => { teamsPage(data); fixturesPage(data, deadlines); })
   .catch(loadError(["view-teams", "view-fixtures"], "team data"));

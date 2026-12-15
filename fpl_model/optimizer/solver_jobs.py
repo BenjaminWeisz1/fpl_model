@@ -57,6 +57,7 @@ def page_state():
         fpl = run_optimizer.fetch(f"{run_optimizer.BASE_URL}/bootstrap-static/")
         gws = run_optimizer.plan_weeks(fpl)
         projection = run_optimizer.build_projection(fpl, gws)
+        projected_from = run_optimizer.forecast_start()
     except (AssertionError, ValueError, OSError, KeyError) as error:
         return {"error": str(error) or type(error).__name__}
     live = {e["id"]: e for e in fpl["elements"]}
@@ -64,7 +65,7 @@ def page_state():
     players = [{"id": int(r["ID"]), "name": live[r["ID"]]["web_name"], "team": r["Team"], "pos": r["Pos"],
                 "price": float(r["Value"]), "xp": round(float(t), 1)} for r, t in zip(projection.to_dict("records"), totals, strict=True)]
     players.sort(key=lambda p: -p["xp"])
-    value = {"gws": gws, "horizon": HORIZON, "modes": mode_info(), "default_mode": solve_modes.DEFAULT_MODE,
+    value = {"gws": gws, "horizon": len(gws), "projected_from": projected_from, "modes": mode_info(), "default_mode": solve_modes.DEFAULT_MODE,
              "chips": [{"key": c, "label": chip_rules.LABELS[c]} for c in chip_rules.CHIPS], "players": players,
              "last": last_result()}
     _cache.update(at=time.time(), value=value)

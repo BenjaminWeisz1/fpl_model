@@ -49,6 +49,7 @@ from datetime import UTC, datetime
 import pandas as pd
 
 from fpl_model import paths
+from fpl_model.site_export import deadlines
 
 ROOT = paths.ROOT
 DATA = paths.CURRENT
@@ -285,6 +286,7 @@ def main():
     write_json(teams, "teams.json")
     meta = {**projections["meta"], "next_gameweek": plan["origin"]}
     write_json(meta, "meta.json")
+    write_json(deadlines.payload(DATA), "deadlines.json")
     rounds = projections["meta"]["rounds"]
     print(f"Wrote projections.json: {len(projections['players'])} players, GW{rounds[0]}-GW{rounds[-1]}")
     print(f"Wrote ratings.json: {len(ratings['players'])} players")

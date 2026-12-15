@@ -515,6 +515,12 @@
       return;
     }
     if (state.error) { root.innerHTML = `<p class="note">The solver can't start: ${esc(state.error)}</p>`; return; }
+    // Projections made before a deadline keep serving after it, for the weeks they still cover (run_optimizer.plan_weeks).
+    if (state.projected_from && state.projected_from < state.gws[0]) {
+      root.insertAdjacentHTML("afterbegin", `<p class="note">These projections were made before the GW${state.projected_from} ` +
+        `deadline, so they don't yet include its results or injuries. Plans cover GW${state.gws[0]}–` +
+        `${state.gws[state.gws.length - 1]} until the next update.</p>`);
+    }
     $("s-horizon").innerHTML = state.gws.map((w, i) => `<option value="${i + 1}" ${i + 1 === state.horizon ? "selected" : ""}>` +
       `${i + 1} (GW${state.gws[0]}${i ? `–${w}` : ""})</option>`).join("");
     mode = state.modes.some((m) => m.name === keep.get("solver.mode")) ? keep.get("solver.mode") : state.default_mode;

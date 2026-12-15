@@ -1,4 +1,4 @@
-"""The Solver as a web service on Google Cloud Run, for the public Netlify site (AGENDA "Solver on Cloud Run", §283).
+"""The Solver as a web service on Google Cloud Run, for the public site on Cloudflare Pages (AGENDA "Solver on Cloud Run", §283).
 
     python -u -X utf8 -m fpl_model.optimizer.cloud_service      # listens on 0.0.0.0:$PORT (default 8080)
 
@@ -49,7 +49,7 @@ from fpl_model import config, paths
 from fpl_model.optimizer import run_optimizer, solve_modes, solver_jobs, team_source
 
 ALLOWED_ORIGINS = (
-    "https://benjamins-fpl-model.netlify.app",
+    "https://benjamins-fpl-model.pages.dev",   # the public site, Cloudflare Pages since 2026-12-14 (§291)
     "http://127.0.0.1:8767",   # tools/preview_public_site.py
     "http://localhost:8767",
 )
