@@ -19,6 +19,11 @@ plan folder as team.json, which replay_plans.py checks against.
 far (ranked by score), their solver_summary.json (with "plans_expected") and the inputs replay_plans.py needs, then
 the line "[plan-ready] k <folder>" is printed. The website's solve job replays each one while the next plan solves.
 
+In the modes OPTIMIZER_COVER names (config.py: Deep only by default since §297; §294) the bench and vice-captain are credited from each player's chance of 0
+minutes (availability.py, cover.py): Fast solves are repeated, each with cover terms built from the plan before, until
+the XI, bench and captain settle (at most COVER_PASSES), then the chosen mode solves once with the last terms.
+cover.json in the plan folder holds those terms (replay_plans.py scores with them) and each week's summary.
+
 --full-pool skips upstream's EV-per-price filter (a robustness check); output goes to a full_pool/ subfolder.
 --constraints takes forced decisions, usually from optimizer_app.py: {"hold": [ids], "avoid": [ids],
 "moves": [{"gw": 11, "out": id or null, "in": id or null}], "chips": {"wc": gw or null, "fh": .., "bb": .., "tc": ..}}.
@@ -49,8 +54,12 @@ from fpl_model.forecast_horizon import (  # noqa: E402  (the pipeline's forecast
     HORIZON,
     TIME_DECAY,
 )
+from fpl_model.optimizer import (  # noqa: E402
+    availability,
+    cover,
+    solve_modes,  # noqa: E402
+)
 from fpl_model.optimizer import chips as chip_rules  # noqa: E402
-from fpl_model.optimizer import solve_modes  # noqa: E402
 from fpl_model.optimizer.squad_rules import BENCH_WEIGHTS  # noqa: E402
 
 BASE_URL = "https://fantasy.premierleague.com/api"
@@ -60,6 +69,8 @@ LAST_GW = 38
 XMIN_LB_PER_GW = 37.5
 NOT_IN_FPL_BV = 99.9
 INFEASIBLE_EXIT = 3
+COVER_PASSES = solve_modes.COVER_PASSES  # Fast solves at most before the final one; each takes about a minute
+COVER_OPTIONS = ("bench_weights_by_week", "vcap_weight_by_week", "lineup_bonus", "captain_bonus")
 NO_CONSTRAINTS = {"hold": [], "avoid": [], "moves": [], "chips": dict(chip_rules.NO_CHIPS)}
 
 # Every setting the brief fixes; the rest stays at upstream's comprehensive_settings.json.
@@ -283,6 +294,57 @@ def partial_writer(out_dir, run, expected):
     return on_solution
 
 
+def cover_inputs(projection, gws):
+    """({(id, gw): chance of 0 minutes}, {(id, gw): points}, {id: G/D/M/F}, availability report) for the cover terms.
+
+    A player FPL Review gives no fixture (none in its breakdown) plays 0 minutes when his xMins are 0; otherwise his
+    chance is taken as 0.
+    """
+    p0, report = availability.zero_minute_probabilities(gws, _DATA)
+    points, positions = {}, {}
+    for row in projection.to_dict("records"):
+        positions[row["ID"]] = row["Pos"]
+        for w in gws:
+            points[row["ID"], w] = float(row[f"{w}_Pts"])
+            if (row["ID"], w) not in p0:
+                p0[row["ID"], w] = 1.0 if row[f"{w}_xMins"] == 0 else 0.0
+    return p0, points, positions, report
+
+
+def plan_shape(summary):
+    return {w: (s["lineup"], s["bench"], s["captain"]) for w, s in summary.items()}
+
+
+def solve_with_cover(data, options, mode, projection, gws, on_solution=None):
+    """Fast passes until the plan's XI, bench and captain stop changing, then the chosen mode with the last terms.
+
+    Returns (results, cover record for cover.json).
+    """
+    p0, points, positions, report = cover_inputs(projection, gws)
+    fast = {**options, **solve_modes.solver_options("fast")}
+    passes, terms, shape = [], {}, None
+    for k in range(COVER_PASSES):
+        solve_modes.install(solver, "fast")
+        results = solver.solve_multi_period_fpl(data, {**fast, **terms})
+        if not results:
+            return results, None
+        terms, summary = cover.plan_terms(results[0]["picks"], p0, points, positions, gws)
+        new_shape = plan_shape(summary)
+        passes.append({"pass": k + 1, "score": results[0]["score"], "settled": new_shape == shape})
+        print(f"Cover pass {k + 1}: score {results[0]['score']:.2f}" + (" (XI, bench and captain settled)" if new_shape == shape else ""))
+        if new_shape == shape:
+            break
+        shape = new_shape
+    solve_modes.install(solver, mode)
+    final_options = {**options, **terms}
+    if on_solution:
+        final_options["on_solution"] = on_solution
+    results = solver.solve_multi_period_fpl(data, final_options)
+    record = {"availability": report, "passes": passes, "mode": mode, "terms": cover.to_json(terms),
+              "summary": {str(w): s for w, s in summary.items()}}
+    return results, record
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--full-pool", action="store_true")
@@ -332,13 +394,23 @@ def main():
     if args.partial:
         shutil.rmtree(out_dir / "partial", ignore_errors=True)
         options["on_solution"] = partial_writer(out_dir, run, options.get("num_iterations", 1))
-    results = solver.solve_multi_period_fpl(data, options)
+    use_cover = solve_modes.cover_on(args.mode)
+    run["cover"] = bool(use_cover)
+    if use_cover:
+        on_solution = options.pop("on_solution", None)
+        results, record = solve_with_cover(data, options, args.mode, projection, gws, on_solution)
+        if record:
+            (out_dir / "cover.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
+    else:
+        (out_dir / "cover.json").unlink(missing_ok=True)
+        results = solver.solve_multi_period_fpl(data, options)
     options.pop("on_solution", None)
     if not results:
         print("No plan satisfies these constraints.")
         sys.exit(INFEASIBLE_EXIT)
 
-    for row in write_plans(out_dir, results, {**run, "settings": options}):
+    settings = {k: v for k, v in options.items() if k not in COVER_OPTIONS}
+    for row in write_plans(out_dir, results, {**run, "settings": settings}):
         print({k: v for k, v in row.items() if k != "plan"})
 
 

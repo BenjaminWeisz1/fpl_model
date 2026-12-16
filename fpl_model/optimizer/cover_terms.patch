@@ -1,0 +1,29 @@
+diff --git a/fpl_model/optimizer/open_fpl_solver/dev/solver.py b/fpl_model/optimizer/open_fpl_solver/dev/solver.py
+index bf9ffbe..4c61feb 100644
+--- a/fpl_model/optimizer/open_fpl_solver/dev/solver.py
++++ b/fpl_model/optimizer/open_fpl_solver/dev/solver.py
+@@ -823,12 +823,23 @@ def solve_multi_period_fpl(data, options):
+     # Objectives
+     hit_cost = options.get("hit_cost", 4)
+     vcap_weight = options.get("vcap_weight", 0.1)
++    # Local patch (cover_terms.patch, see PINNED.md): per-week bench and vice weights and per-player cover bonuses
++    # from fpl_model/optimizer/cover.py. With none of the four options set the objective is upstream's.
++    bench_weights_by_week = options.get("bench_weights_by_week") or {}
++    vcap_weight_by_week = options.get("vcap_weight_by_week") or {}
++    lineup_bonus = options.get("lineup_bonus") or {}
++    captain_bonus = options.get("captain_bonus") or {}
++    week_bench_weights = {w: {o: bench_weights_by_week.get(w, bench_weights)[o] for o in order} for w in gws}
++    week_vcap_weight = {w: vcap_weight_by_week.get(w, vcap_weight) for w in gws}
++    player_set = set(players)
+     gw_xp = {
+         w: sum_(
+             points_player_week[p, w]
+-            * (lineup[p, w] + captain[p, w] + vcap_weight * vicecap[p, w] + use_tc[p, w] + sum_(bench_weights[o] * bench[p, w, o] for o in order))
++            * (lineup[p, w] + captain[p, w] + week_vcap_weight[w] * vicecap[p, w] + use_tc[p, w] + sum_(week_bench_weights[w][o] * bench[p, w, o] for o in order))
+             for p in players
+         )
++        + sum_(lineup_bonus[w][p] * lineup[p, w] for p in lineup_bonus.get(w, {}) if p in player_set)
++        + sum_(captain_bonus[w][p] * captain[p, w] for p in captain_bonus.get(w, {}) if p in player_set)
+         for w in gws
+     }
+ 

@@ -9,7 +9,8 @@ they change. Then rebuild the public site (build_public_site keeps the Solver ta
 exists) and upload it to Cloudflare Pages.
 
 The build folder holds only cloud/Dockerfile, cloud/requirements.txt, the fpl_model package (no tests or caches) and
-the three files the solver reads: predicted_points.csv, players_current.csv and minutes.csv. No other data goes up.
+the three files the solver reads: predicted_points.csv, players_current.csv and minutes.csv, plus
+zero_minute_chances.csv, computed here for the cover terms Deep solves use (§297). No other data goes up.
 Before building, the projections are checked against FPL's next gameweek, as run_optimizer does, so a stale week can't
 ship.
 
@@ -66,7 +67,7 @@ def check_projections():
 
 
 def stage(folder):
-    """Write the build folder: Dockerfile, requirements, the package and the three data files."""
+    """Write the build folder: Dockerfile, requirements, the package, the three data files and the chances."""
     folder = Path(folder)
     shutil.copy2(CLOUD_DIR / "Dockerfile", folder / "Dockerfile")
     shutil.copy2(CLOUD_DIR / "requirements.txt", folder / "requirements.txt")
@@ -77,6 +78,11 @@ def stage(folder):
         target = folder / source.relative_to(paths.ROOT)
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(source, target)
+    # The cover terms (Deep, §297) need each player's chance of 0 minutes; the image gets the computed chances only.
+    from fpl_model.optimizer import availability
+    chances = folder / paths.current_file(availability.CHANCES_FILE).relative_to(paths.ROOT)
+    report = availability.write_chances(chances)
+    print(f"Chances of 0 minutes for the cover terms: {report['players']} players, scaling {report.get('factors')}")
     return folder
 
 

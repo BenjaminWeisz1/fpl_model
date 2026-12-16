@@ -34,9 +34,10 @@ def test_cleanup_keeps_the_newest_images():
 
 @pytest.mark.needs_data
 def test_stage_holds_only_the_package_and_three_data_files(tmp_path):
+    """The three data files plus the computed chances of 0 minutes for the cover terms (§297)."""
     deploy_solver.stage(tmp_path)
     data = sorted(p.name for p in (tmp_path / "data").rglob("*") if p.is_file())
-    assert data == sorted(deploy_solver.DATA_FILES)
+    assert data == sorted((*deploy_solver.DATA_FILES, "zero_minute_chances.csv"))
     files = [p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file()]
     assert not [f for f in files if "__pycache__" in f or f.rsplit("/", 1)[-1].startswith("test_")]
     assert "fpl_model/optimizer/cloud_service.py" in files and "Dockerfile" in files

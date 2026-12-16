@@ -5,7 +5,7 @@ Commit: ec65f5e2b2be34441cb4b2a9efafea1ec0fe3b79 (2026-09-15)
 highspy 1.15.1 and fuzzywuzzy 0.18.0, as in upstream's `uv.lock` at that commit.
 
 `open_fpl_solver/` holds the files we use, unchanged, except `dev/solver.py`, which differs by `gw14_ft.patch`
-(below), `ft_tight_m.patch`, `fh_budget.patch` and `plan_callback.patch` (sections at the end):
+(below), `ft_tight_m.patch`, `fh_budget.patch`, `plan_callback.patch` and `cover_terms.patch` (sections at the end):
 
 - `fts` and `fts_state` extend one week past the horizon with the same clamping rule, and the gain into that week is
   credited at that week's decay weight, so a transfer saved in the last GW has value (`optimizer_brief.md`).
@@ -41,3 +41,11 @@ Applied on top of the three above. After each plan is appended to the results, t
 if set) is called with a copy of the plans found so far. `run_optimizer.py --partial` uses it to write each plan as
 soon as it is solved, so the website's Solver page can show it while the next plan solves. With the option unset the
 solver is unchanged.
+
+## Fifth local patch: `cover_terms.patch` (§294, 2026-12-15)
+
+Applied on top of the four above. Four options, all unset by default (then the objective is exactly the one before):
+`bench_weights_by_week` ({gw: {slot: weight}}, replacing `bench_weights` in that week), `vcap_weight_by_week`
+({gw: weight}), `lineup_bonus` and `captain_bonus` ({gw: {player: points}}, added for a player in the lineup or as
+captain). `run_optimizer.py` fills them from `cover.py` in the modes OPTIMIZER_COVER names (Deep by default since §297) and saves them in `cover.json`, which
+`replay_plans.py` scores with, so the exact replay check still holds.

@@ -25,6 +25,7 @@ import pandas as pd
 
 from fpl_model import paths
 from fpl_model.optimizer import chips as chip_rules
+from fpl_model.optimizer import cover
 from fpl_model.optimizer.render_plans_html import write_html
 
 _ROOT = paths.ROOT
@@ -71,7 +72,10 @@ def load_inputs(folder, team_file=None, check_source=True):
                 assert values[f"{gw}_Pts"] == source.loc[(values["Name"], values["Team"]), str(gw)], values["Name"]
             points[values["ID"], gw] = values[f"{gw}_Pts"]
     names = {pid: live[pid]["web_name"] for pid in projection["ID"]}
-    return {"gws": gws, "live": live, "club": club, "types": types, "team": team, "points": points, "names": names}
+    cover_file = folder / "cover.json"  # written by run_optimizer.py when the mode uses cover (§294, §297)
+    cover_terms = cover.from_json(json.loads(cover_file.read_text(encoding="utf-8"))["terms"]) if cover_file.exists() else None
+    return {"gws": gws, "live": live, "club": club, "types": types, "team": team, "points": points, "names": names,
+            "cover": cover_terms}
 
 
 def opening_state(inputs):
@@ -110,11 +114,18 @@ def check_selection(lineup, bench, captain, vice, squad, inputs, bench_boost=Fal
 
 def score_week(gw, lineup, bench, captain, vice, inputs, triple=False):
     """(points, tie-breakers): the lineup plus the captain once more (twice on a Triple Captain); 0.1 x vice and the
-    bench weights are tie-breakers, not points."""
+    bench weights are tie-breakers, not points. With cover terms (cover.json, §294) the vice and bench weights are the
+    week's own and the extras also carry the starters' and captain's cover credits: expected points from the bench
+    and vice, still kept out of the points column."""
     pts = lambda p: inputs["points"][p, gw]  # noqa: E731
     lineup_xp = sum(pts(p) for p in lineup)
+    terms = inputs.get("cover")
+    vice_weight = terms["vcap_weight_by_week"][gw] if terms else VICE_WEIGHT
+    bench_weights = [terms["bench_weights_by_week"][gw][o] for o in range(4)] if terms else BENCH_WEIGHTS
     # a Bench Boost week has no bench (all 15 in the lineup), so no bench tie-breakers, as in the solver
-    extras = VICE_WEIGHT * pts(vice) + (sum(w * pts(p) for w, p in zip(BENCH_WEIGHTS, bench, strict=True)) if bench else 0)
+    extras = vice_weight * pts(vice) + (sum(w * pts(p) for w, p in zip(bench_weights, bench, strict=True)) if bench else 0)
+    if terms:  # cover credits for the starters and the captain (cover.py), as in the solver's objective
+        extras += sum(terms["lineup_bonus"][gw].get(p, 0) for p in lineup) + terms["captain_bonus"][gw].get(captain, 0)
     return lineup_xp + (2 if triple else 1) * pts(captain), extras
 
 

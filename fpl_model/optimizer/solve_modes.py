@@ -58,6 +58,7 @@ MODES = {
     "fast": {"options": {"gap": 0.0005, "secs": 60, "num_iterations": 1}, "transfer_weeks": 4},
 }
 PROGRESS = "[progress]"
+COVER_PASSES = 3  # run_optimizer.COVER_PASSES (that module imports this one)
 PREP_SECONDS = 180  # margin over the solver's own limits for fetching, building the model and the replay
 DEFAULT_MODE = "deep"  # Standard's plan was Deep's own solve; with one plan the default stays that solve (§282)
 # How long each mode takes, shown on the Solver page (Deep: 6-8 min on the benchmark, §227, about 35 min on the user's
@@ -369,13 +370,22 @@ def solver_options(mode):
     return dict(MODES[mode].get("options", {}))
 
 
+def cover_on(mode):
+    """True when this mode's solves use the cover terms (OPTIMIZER_COVER: off, deep or all; §294, §297)."""
+    setting = config.get("OPTIMIZER_COVER")
+    return setting == "all" or setting == mode
+
+
 def time_limit(mode):
     """Wall-clock limit for a whole run in this mode: twice the solver's own limits (plans 2-3 at later_plans' limit)
-    plus PREP_SECONDS, at most SOLVER_RUN_LIMIT_S when that is set (the cloud copy, §283)."""
+    plus PREP_SECONDS and, when the mode uses cover (cover_on), the cover passes; at most SOLVER_RUN_LIMIT_S when that is set (the
+    cloud copy, §283)."""
     options = solver_options(mode)
     later = MODES[mode].get("later_plans", {})
     n = options.get("num_iterations", 1)
     limit = 2 * (options["secs"] + (n - 1) * later.get("secs", options["secs"])) + PREP_SECONDS
+    if cover_on(mode):  # up to COVER_PASSES Fast solves before the mode's own (run_optimizer.py, §294)
+        limit += 2 * COVER_PASSES * MODES["fast"]["options"]["secs"]
     cap = config.get("SOLVER_RUN_LIMIT_S")
     return min(limit, cap) if cap else limit
 
