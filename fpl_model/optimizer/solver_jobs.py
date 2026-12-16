@@ -33,6 +33,7 @@ FOLDER = paths.OPTIMIZER / "site"
 TEAM_FILE = paths.OPTIMIZER / "site" / "request_team.json"
 CONSTRAINTS_FILE = paths.OPTIMIZER / "site" / "request_constraints.json"
 KEEP_LINES = 40
+PAGE_HORIZON = 6  # weeks the Solver page selects at first; the projections cover HORIZON (user decision 2026-12-16)
 STATE_CACHE_SECONDS = 300
 # Files a run writes; cleared before each run so an older run's plan_3 never sits beside a one-plan run
 RUN_FILES = ("plan_*.csv", "solver_summary.json", "plans.md", "plans.html", "plan.json", "verification.json", "constraints.json",
@@ -65,7 +66,7 @@ def page_state():
     players = [{"id": int(r["ID"]), "name": live[r["ID"]]["web_name"], "team": r["Team"], "pos": r["Pos"],
                 "price": float(r["Value"]), "xp": round(float(t), 1)} for r, t in zip(projection.to_dict("records"), totals, strict=True)]
     players.sort(key=lambda p: -p["xp"])
-    value = {"gws": gws, "horizon": len(gws), "projected_from": projected_from, "modes": mode_info(), "default_mode": solve_modes.DEFAULT_MODE,
+    value = {"gws": gws, "horizon": min(PAGE_HORIZON, len(gws)), "projected_from": projected_from, "modes": mode_info(), "default_mode": solve_modes.DEFAULT_MODE,
              "chips": [{"key": c, "label": chip_rules.LABELS[c]} for c in chip_rules.CHIPS], "players": players,
              "last": last_result()}
     _cache.update(at=time.time(), value=value)
