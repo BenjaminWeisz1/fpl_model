@@ -28,6 +28,8 @@ come from FPL Review. Benchmark only, never a model input or target.
    `usable_for_comparison: True`.
 
 Recapturing overwrites the two raw files; each part-2 snapshot keeps the copy it ran on under `solio/raw/`.
+A capture taken after part 2 but before the deadline still counts: `compare_solio` and the outcome scoring fall back
+to the raw capture when the snapshot's copy is missing (§295). Never capture after the deadline.
 
 ## Why a snippet and not copy-paste
 

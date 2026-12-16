@@ -45,6 +45,7 @@ Outputs in data/solio/comparisons/<snapshot name or "current">/:
 
 Run locally:
     python -m fpl_model.solio.compare_solio                      # latest pre-deadline GW snapshot with usable Solio data
+                                                                 # (the snapshot's copy, or a raw capture made before the deadline)
     python -m fpl_model.solio.compare_solio --snapshot <folder>
     python -m fpl_model.solio.compare_solio --current            # data/current, before a snapshot exists
     python -m fpl_model.solio.compare_solio --current --rounds 5 # only the first five rounds of our forecast
@@ -61,6 +62,7 @@ from fpl_model import paths
 from fpl_model.atomic_write import to_csv_atomic  # noqa: E402
 from fpl_model.defcon_scaling import points_mu90  # noqa: E402
 from fpl_model.league_rates import mean_npg, penalty_rates  # noqa: E402
+from fpl_model.solio import clean_solio_baselines  # noqa: E402
 
 DATA = paths.CURRENT
 SNAPSHOTS = paths.SNAPSHOTS
@@ -85,34 +87,64 @@ STATS = {
 }
 
 
+def solio_for_snapshot(snap):
+    """A snapshot's Solio table and status: the snapshot's own copy when usable, else the raw capture for its first
+    gameweek if that was taken before the deadline and passes the cleaning checks.
+
+    Part 2 copies whichever capture exists when it runs, so a capture taken after part 2 but before the deadline
+    (GW14, GW15) is missing from the snapshot. No match is played in between, so it is as valid a pre-deadline
+    benchmark; build() refuses a capture made after the deadline.
+
+    Returns:
+        (table, status), or (None, status) when neither is usable.
+    """
+    status_path = snap / "solio" / "solio_status.json"
+    status = json.loads(status_path.read_text(encoding="utf-8")) if status_path.is_file() else {}
+    if status.get("usable_for_comparison"):
+        return pd.read_csv(snap / "solio" / "solio_baselines.csv", encoding="utf-8-sig"), status
+    rounds = pd.read_csv(snap / "outputs" / "predicted_components.csv", encoding="utf-8-sig", usecols=["Round"])["Round"]
+    gameweek, season = int(rounds.min()), int(snap.parent.parent.name)
+    try:
+        table, raw_status = clean_solio_baselines.build(gameweek, season)
+    except FileNotFoundError as error:
+        return None, {"usable_for_comparison": False, "reasons": [str(error)], "gameweek": gameweek}
+    raw_status["notes"] = [*raw_status.get("notes", []), "from the raw capture, not the snapshot's copy"]
+    return (table if raw_status["usable_for_comparison"] else None), raw_status
+
+
 def find_inputs(args):
+    """Our outputs folder, Solio's table and status, and a name for the output folder."""
     if args.current:
-        return DATA, paths.current_file("solio_baselines.csv", root=DATA), paths.current_file("solio_status.json", root=DATA), "current"
+        status_path = paths.current_file("solio_status.json", root=DATA)
+        if not status_path.is_file():
+            sys.exit(f"Missing {status_path}")
+        status = json.loads(status_path.read_text(encoding="utf-8"))
+        table_path = paths.current_file("solio_baselines.csv", root=DATA)
+        table = pd.read_csv(table_path, encoding="utf-8-sig") if status.get("usable_for_comparison") else None
+        return DATA, table, status, "current"
     if args.snapshot:
-        snap = Path(args.snapshot)
+        snaps = [Path(args.snapshot)]
     else:
-        candidates = sorted(p.parent.parent for p in SNAPSHOTS.glob("*/GW*/*_pre_deadline_partall/solio/solio_status.json")
-                            if json.loads(p.read_text(encoding="utf-8")).get("usable_for_comparison"))
-        if not candidates:
-            sys.exit("No pre-deadline snapshot with usable Solio data yet; use --current or run part 2.")
-        snap = candidates[-1]
-    return snap / "outputs", snap / "solio" / "solio_baselines.csv", snap / "solio" / "solio_status.json", snap.name
+        snaps = sorted(SNAPSHOTS.glob("*/GW*/*_pre_deadline_partall"), reverse=True)
+    for snap in snaps:
+        table, status = solio_for_snapshot(snap)
+        if table is not None or args.snapshot:
+            return snap / "outputs", table, status, snap.name
+    sys.exit("No pre-deadline snapshot with usable Solio data yet; use --current or run part 2.")
 
 
 def load(args):
-    outputs, solio_path, status_path, name = find_inputs(args)
+    outputs, solio, status, name = find_inputs(args)
     needed = [outputs / "predicted_components.csv", outputs / "simulation_features.csv",
-              outputs / "team_ratings_current.csv", solio_path, status_path]
+              outputs / "team_ratings_current.csv"]
     missing = [str(p) for p in needed if not p.is_file()]
     if missing:
         sys.exit(f"Missing {', '.join(missing)}")
-    status = json.loads(status_path.read_text(encoding="utf-8"))
-    if not status.get("usable_for_comparison"):
+    if solio is None:
         sys.exit(f"Solio data for {name} is not usable: {status.get('reasons')}")
     comp = pd.read_csv(outputs / "predicted_components.csv", encoding="utf-8-sig")
     sim = pd.read_csv(outputs / "simulation_features.csv", encoding="utf-8-sig")
     ratings = pd.read_csv(outputs / "team_ratings_current.csv", encoding="utf-8-sig")
-    solio = pd.read_csv(solio_path, encoding="utf-8-sig")
     first = int(comp["Round"].min())
     if int(status["gameweek"]) != first:
         sys.exit(f"Solio was captured for GW{status['gameweek']}, but our forecast starts at GW{first}")
