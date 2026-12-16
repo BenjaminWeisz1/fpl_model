@@ -46,6 +46,7 @@ _CURRENT_FILE_GROUPS = {
         "residual_bps_mode.json",
         "residual_bps_position_defaults.csv",
         "simulation_features.csv",
+        "zero_minute_chances.csv",
     },
     "lookups": {
         "fotmob_id_overrides.csv",
@@ -56,6 +57,7 @@ _CURRENT_FILE_GROUPS = {
         "position_combinations.csv",
         "vaastav_name_overrides.csv",
         "web_name_overrides.csv",
+        "zero_minute_rates.json",
     },
     "manual": {
         "fixtures.csv",
@@ -66,6 +68,8 @@ _CURRENT_FILE_GROUPS = {
     "sourced": {
         "fotmob_match_positions.csv",
         "fotmob_shots.csv",
+        "fplreview_capture_status.json",
+        "fplreview_minutes_breakdown.csv",
         "fplreview_projections.csv",
         "fplreview_status.json",
         "fplreview_team_strengths.csv",

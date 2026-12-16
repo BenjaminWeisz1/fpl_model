@@ -10,9 +10,10 @@ into per-player, per-gameweek predicted points:
       -> residual BPS baseline -> pass-band rates -> simulation features -> bonus simulation
       -> predicted points -> part-2 heatmaps
 
-Manual inputs it expects to be up to date: data/current/manual/minutes.csv (the FPL
-Review expected-minutes forecast), data/current/manual/review_pk_share.xlsx (cleaned
-by clean_penalty_share_paste.py) and data/current/manual/fixtures.csv.
+Inputs it expects to be up to date: the FPL Review capture for the coming gameweek
+(data/raw/fplreview/<season>/GW<nn>/, made in Chrome by fpl_model/fplreview/FPLREVIEW.md), from
+which its first stage writes minutes.csv and penalty_share.csv (a hand download of both still
+works), and data/current/manual/fixtures.csv.
 
 The EDA charts (set pieces, keeper shot-stopping, finishing) are not part of the
 week: run_eda.py rebuilds their tables and draws them on demand (CHANGELOG §267).
@@ -40,6 +41,13 @@ STAGES = [
         "script": SCRIPTS / "fetch" / "sofascore_weekly.py",
         "args": ["pipeline"],
         "summary_files": [],
+    },
+    # Writes minutes.csv and penalty_share.csv from the FPL Review capture made in Chrome (FPLREVIEW.md, §292);
+    # without a capture for the coming gameweek it keeps the hand-downloaded files if they start there.
+    {
+        "label": "FPL Review capture (minutes, penalty share, minutes breakdown)",
+        "script": SCRIPTS / "fplreview" / "clean_fplreview_capture.py",
+        "summary_files": ["minutes.csv", "penalty_share.csv", "fplreview_minutes_breakdown.csv"],
     },
     {
         "label": "Minutes probabilities",

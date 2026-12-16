@@ -62,7 +62,8 @@ BENCHMARKS = {
 CONTEXT = ("players_current.csv", "fixtures.csv", "match_results.csv")
 PROVENANCE = (
     "player_match_stats.csv", "player_match_positions.csv", "transfers.csv",
-    "minutes.csv", "review_pk_share.xlsx", "penalty_share.csv", "league_coefficients.csv",
+    "minutes.csv", "review_pk_share.xlsx", "penalty_share.csv", "fplreview_minutes_breakdown.csv",
+    "fplreview_capture_status.json", "league_coefficients.csv",
     "new_player_priors.csv", "gameweek_deadlines.csv",
 )
 
@@ -278,7 +279,7 @@ def save_snapshot(data=DATA, output=SNAPSHOTS, season=CURRENT_SEASON, gameweek=N
         "bonus/pass_bands.py", "bonus/build_pass_band_rates.py", "fetch/sofascore_weekly.py",
         "bonus/fpl_only_assists.py", "bonus/build_fpl_only_assist_rates.py",
         "assemble/build_simulation_features.py", "assemble/build_predicted_points.py", "defcon_scaling.py",
-        "fplreview/clean_fplreview_paste.py", "solio/clean_solio_baselines.py",
+        "fplreview/clean_fplreview_paste.py", "fplreview/clean_fplreview_capture.py", "solio/clean_solio_baselines.py",
         "keeper_saves.py", "card_points.py")]
     manifest = {"status":"complete", "season":season, "gameweek":plan["gameweek"],
         "forecast_origin_gameweek":plan["origin"], "part":part, "saved_utc":now.isoformat(),
