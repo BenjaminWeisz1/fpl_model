@@ -105,7 +105,8 @@ service for the long solves (each solve is one streamed request, at most two con
 calls. `python -m fpl_model.site_export.build_public_site` then writes a static copy of the site to `data/site_public/`,
 with the Solver page calling those services (or without it, if the Solver isn't deployed); that folder is uploaded to
 Cloudflare Pages as the public site, <https://benjamins-fpl-model.pages.dev/>. `python run_site.py` reopens the local site
-without re-exporting.
+without re-exporting. The Solver's Deep mode values the bench and vice-captain by each player's chance of not playing
+(adopted after it gave better plans for 27 of 28 sampled squads); Fast keeps fixed bench weights.
 
 The exploratory charts (set pieces, keeper shot-stopping, finishing, home/away bias of teams and leading attackers) are not part of the weekly run; draw them on
 demand with `python run_eda.py` after part 2.
@@ -171,7 +172,7 @@ positions, penalties and red-card adjustments, and La Liga, Bundesliga, Serie A,
 new-player priors); Sofascore (player match statistics for the
 bonus model; match commentary and shot maps for set-piece takers; keepers' and finishers' player pages for
 shot-stopping and finishing); Solio Analytics' projections (a weekly benchmark, captured by hand, never a model input); Transfermarkt (squad market values for preseason priors);
-football-data.co.uk and ClubElo (research only); FPL Review (expected minutes and penalty shares, entered by hand);
+football-data.co.uk and ClubElo (research only); FPL Review (expected minutes, penalty shares and each player's chance of starting, coming off the bench or not playing, captured weekly from its planner in a browser);
 vaastav's Fantasy-Premier-League archive (FPL history 2017-2024).
 
 ## Credits

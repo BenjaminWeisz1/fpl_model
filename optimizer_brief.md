@@ -74,7 +74,7 @@ Implemented in `scripts/optimizer/chips.py` and checked independently by `replay
   N+1, and the week's +1 isn't earned (e.g. 1 FT, Free Hit, 1 FT the next week). Confirmed by the user 2026-11-10; it
   is also upstream's model. The official 2026/27 pages don't state it. The FT cap is 5 (`max_extra_free_transfers` 4).
 - **Bench Boost:** all 15 score, so the bench weights don't apply that week. **Triple Captain:** the captain scores ×3.
-  Vice-captain cover isn't modelled (no substitutions; the 0.1 vice weight stays).
+  Vice-captain cover: the fixed 0.1 vice weight in Fast; in Deep the cover terms below (§297).
 
 ## Inputs
 
@@ -142,6 +142,10 @@ below. The transfer model is `open-fpl-solver` (`dev/solver.py`, `solve_multi_pe
 - **Free transfers:** `next FT = FT − transfers + 1`, clamped to 1–5.
 - **Hits:** `hits ≥ transfers − FT`, costing 4 points each.
 - **Substitutions are not simulated.** Bench weights stand in for them: 0.03 for the bench keeper, then 0.21, 0.06 and 0.002.
+  **Deep solves since 2026-12-16 (§294, §297; OPTIMIZER_COVER `deep`):** cover terms replace the fixed bench and vice
+  weights: each player's chance of 0 minutes (`availability.py`, FPL Review's breakdown scaled to history from the third
+  fixture) gives per-week bench weights, a vice weight and per-player credits (`cover.py`), built by up to 3 Fast passes
+  before the Deep solve and saved in `cover.json`. Fast keeps the fixed weights.
 - **Alternatives:** after each solve, add a cut that forbids the previous GW9 moves and solve again. Three solves give the 3 plans.
 
 ### Not applied from `fpl_optimized`

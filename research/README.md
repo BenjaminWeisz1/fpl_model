@@ -16,7 +16,8 @@ stay here as the record of what was tried.
 | `bonus/` | The bonus-points simulation: accounting checks, pass bands, FPL-only assists, team-goal coherence, keeper bonus |
 | `assemble/` | Points assembly: keeper saves and shots, team coherence, error breakdowns by player and component |
 | `absence/` | Effects of fixture congestion and key-player absence |
-| `optimizer/` | Solver speed benchmarks |
+| `optimizer/` | Solver speed benchmarks; FPL Review's chances of not playing checked against history; the bench and vice-captain cover terms, tested on squads drawn at random from the overall league (adopted for Deep solves) |
+| `solio/` | Our projections and Solio's scored against outcomes, overall and for defensive contributions |
 | `general/` | Card-point models (exposure, suspensions) |
 
 ## Running a script
