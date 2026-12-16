@@ -38,3 +38,5 @@ images/team-ratings.png
 
 # Third-party screenshots (bookmaker projections), not pipeline inputs
 images/Spreadex season projections/
+# Cloudflare wrangler cache (npx wrangler pages deploy)
+.wrangler/
