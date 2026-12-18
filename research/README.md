@@ -17,7 +17,8 @@ stay here as the record of what was tried.
 | `assemble/` | Points assembly: keeper saves and shots, team coherence, error breakdowns by player and component |
 | `absence/` | Effects of fixture congestion and key-player absence |
 | `optimizer/` | Solver speed benchmarks; FPL Review's chances of not playing checked against history; the bench and vice-captain cover terms, tested on squads drawn at random from the overall league (adopted for Deep solves) |
-| `solio/` | Our projections and Solio's scored against outcomes, overall and for defensive contributions |
+| `solio/` | Our projections and Solio's scored against outcomes, overall and for defensive contributions; attacking defenders' forecasts compared with Solio's and FPL Review's |
+| `fotmob_history/` | A simplified goal/assist rating loop run on four other European leagues (2020/21–2025/26, FotMob match pages), for questions the Premier League alone has too few matches to answer; first used to show that the Premier League's under-forecast after big role moves does not replicate elsewhere, then that the npxG learning-rate floors (0.035, and 0.018 for centre-backs) do, that Opta xA undercounts forwards' assists in every league, and that a rating filter which treats cameos as noisy readings improves forecasts there |
 | `general/` | Card-point models (exposure, suspensions) |
 
 ## Running a script
