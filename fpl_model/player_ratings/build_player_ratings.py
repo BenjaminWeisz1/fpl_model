@@ -23,6 +23,7 @@ import pandas as pd
 from fpl_model import config, paths
 from fpl_model.league_rates import current_season
 from fpl_model.match_order import chrono_order
+from fpl_model.player_ratings.rating_core import learning_rate, predict_per90, update_rating, venue_coefficient
 from fpl_model.player_ratings.xag_source_scale import CANON
 from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE
 
@@ -527,8 +528,9 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
                     ratings[player] = (blended_npxg, blended_xag)
                     entrant_start = ("second season", initial_row["Pos"].values[0])
 
-        venue_coefficient = HOME_ADVANTAGE if venue == "Home" else (2 - HOME_ADVANTAGE)
+        venue_coef = venue_coefficient(venue, HOME_ADVANTAGE)
         opp_concede = concede_lu.get((season, row["Team"], opp, venue), AVG_NPG_CONCEDED)
+        opp_ratio = opp_concede / AVG_NPG_CONCEDED
 
         if player in ratings:
             npxg_rating, xag_rating = ratings[player]
@@ -548,7 +550,7 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
 
         prior_matches = row["PriorMatches"]
         k_prior = PRIOR_K_YOUTH if player in youth_start else PRIOR_K
-        alpha_xag = max(1 / (prior_matches + k_prior), ALPHA) * (minutes / 90.0)
+        alpha_xag = learning_rate(prior_matches, k_prior, ALPHA, minutes)
 
         state = None
         if POS_UPDATE:
@@ -582,8 +584,8 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
         # Never scale the prediction by minutes again here: the loop would learn per-appearance rates and under-rate
         # part-time players (§86, §87). Keep each product in this order; regrouping changes the floating-point result.
         uplift_npxg, uplift_xag = sub_uplift("npxG", row["_IsStarter"], minutes), sub_uplift("xAG", row["_IsStarter"], minutes)
-        pred_npxg_90 = npxg_rating * venue_coefficient * (opp_concede / AVG_NPG_CONCEDED) ** OPP_BETA_NPG * uplift_npxg
-        pred_xag_90 = xag_rating * venue_coefficient * (opp_concede / AVG_NPG_CONCEDED) ** OPP_BETA_AST * uplift_xag
+        pred_npxg_90 = predict_per90(npxg_rating, venue_coef, opp_ratio, OPP_BETA_NPG, uplift_npxg)
+        pred_xag_90 = predict_per90(xag_rating, venue_coef, opp_ratio, OPP_BETA_AST, uplift_xag)
         weight = minutes / 90.0
 
         total_npxg_sq += ((npxg90 - pred_npxg_90) * weight) ** 2
@@ -595,7 +597,7 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
                                   int(row["_LogSeason"]), float(npxg_rating), float(xag_rating),
                                   float(npxg90), float(pred_npxg_90), float(xag90),
                                   float(pred_xag_90), float(weight),
-                                  float(opp_concede / AVG_NPG_CONCEDED), str(row["_IsStarter"])))
+                                  float(opp_ratio), str(row["_IsStarter"])))
 
         # The row's position group decides the npxG floor.
         grp = _MATCH_GROUP.get(row["_MatchPos"]) if isinstance(row["_MatchPos"], str) else None
@@ -603,20 +605,16 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
             grp = last_group.get(player, _find_listed_group(ctx.listed_groups, player, row["_PosSeason"]))
         if grp is not None:
             last_group[player] = grp
-        alpha_npxg = max(1 / (prior_matches + k_prior), ALPHA_NPG_CB if grp == "CB" else ALPHA_NPG) * (minutes / 90.0)
+        alpha_npxg = learning_rate(prior_matches, k_prior, ALPHA_NPG_CB if grp == "CB" else ALPHA_NPG, minutes)
         updated_npxg, updated_xag = pred_npxg_90 > 0, pred_xag_90 > 0
-        if pred_npxg_90 > 0:
-            ratio = npxg90 / pred_npxg_90
-            npxg_rating *= 1 + alpha_npxg * (ratio - 1)
-        if pred_xag_90 > 0:
-            ratio = xag90 / pred_xag_90
-            xag_rating *= 1 + alpha_xag * (ratio - 1)
+        npxg_rating = update_rating(npxg_rating, npxg90, pred_npxg_90, alpha_npxg)
+        xag_rating = update_rating(xag_rating, xag90, pred_xag_90, alpha_xag)
         if state is not None:
             # A shift can take a rating to 0 or below (an entrant listed far above the slots he plays), where the
             # update above can't move it. Apply the same update in its additive form, r + alpha x (actual /
             # multiplier - r), so the rating keeps learning, as in the replay the position update was tested on (§247).
-            mult_npxg = venue_coefficient * (opp_concede / AVG_NPG_CONCEDED) ** OPP_BETA_NPG * uplift_npxg
-            mult_xag = venue_coefficient * (opp_concede / AVG_NPG_CONCEDED) ** OPP_BETA_AST * uplift_xag
+            mult_npxg = venue_coef * opp_ratio ** OPP_BETA_NPG * uplift_npxg
+            mult_xag = venue_coef * opp_ratio ** OPP_BETA_AST * uplift_xag
             if not updated_npxg and npxg_rating <= 0 and mult_npxg > 0:
                 npxg_rating += alpha_npxg * (npxg90 / mult_npxg - npxg_rating)
                 updated_npxg = True
