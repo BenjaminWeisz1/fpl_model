@@ -166,7 +166,7 @@ are published.
 
 Sources: the official FPL API (squads, fixtures, results, live stats); fbref (player match stats 2017-2024, saved once
 before Opta data left the site, and each club's annual wage bill for preseason priors); FotMob (per-match positions, shots and red cards from gameweek 9 of 2026-27, with its slots mapped to Understat's
-labels; league season stats for new-player priors from leagues Understat does not cover); Understat, a frozen cache
+labels; league season stats for new-player priors from leagues Understat does not cover; match pages for four other European leagues, 2020/21 to 2025/26, for research only); Understat, a frozen cache
 since it stopped answering in gameweek 9 of 2026-27 (per-match positions and shots up to then, which still feed
 positions, penalties and red-card adjustments, and La Liga, Bundesliga, Serie A, Ligue 1 and RFPL player seasons for
 new-player priors); Sofascore (player match statistics for the
