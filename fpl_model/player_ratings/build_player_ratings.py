@@ -23,7 +23,14 @@ import pandas as pd
 from fpl_model import config, paths
 from fpl_model.league_rates import current_season
 from fpl_model.match_order import chrono_order
-from fpl_model.player_ratings.rating_core import learning_rate, predict_per90, update_rating, venue_coefficient
+from fpl_model.player_ratings.rating_core import (
+    filter_drift,
+    filter_gain,
+    learning_rate,
+    predict_per90,
+    update_rating,
+    venue_coefficient,
+)
 from fpl_model.player_ratings.xag_source_scale import CANON
 from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE
 
@@ -52,6 +59,13 @@ OPP_BETA_NPG = config.get("GOAL_MODEL_OPP_BETA_NPG")  # exponent dampening the o
 OPP_BETA_AST = config.get("GOAL_MODEL_OPP_BETA_AST")
 XAG_CALIBRATION = config.get("GOAL_MODEL_XAG_CALIBRATION")
 PREMATCH_LOG = config.get("GOAL_MODEL_PREMATCH_LOG")
+SMOOTHING = config.get("GOAL_MODEL_SMOOTHING")         # "npxg": the filter for npxG, the rule for xAG; "filter"; "rule"
+FILTER_NPXG, FILTER_XAG = SMOOTHING in ("filter", "npxg"), SMOOTHING == "filter"
+# The filter's drift per match in units of a full match's reading noise (q / r), from §234's one-rate fit on Premier
+# League 2018-2023 (steady full-match gains 0.033 npxG, 0.029 xAG): rerun with
+# `python -m research.player_ratings.validate_kalman_smoothing fit` (fits.json, K1 q / r). Centre-backs' npxG drifts at
+# their floor's steady gain (§235, §306). Frozen fit (§308).
+FILTER_DRIFT = {"npxG": 0.0011239092918288597, "xAG": 0.0008427911798677328}
 # Entrant position update: a new player's starting rating comes from his listed position in transfers.csv. During his
 # first two seasons his rating is pulled towards the rates of the slots he actually plays, less as his own matches
 # outweigh the starting rating. The formula is where it is applied, in smooth_ratings.
@@ -452,7 +466,8 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
     applied); after it, the rating moves towards the actual by a learning rate that starts at 1 / (matches + K) and
     never falls below its floor, scaled by minutes / 90. The starting rating counts as K matches of evidence: with K =
     16, a player's first full match moves his rating 1/16 of the way towards the actual, and the floor takes over
-    after 24 matches for xAG, 13 for npxG and 40 for centre-backs' npxG, at the default floors.
+    after 24 matches for xAG, 13 for npxG and 40 for centre-backs' npxG, at the default floors. With
+    GOAL_MODEL_SMOOTHING=npxg (the default) the npxG rating's rate comes from the filter instead (filter_gain; §308, §309).
 
     Every run replays the whole history rather than adding the new gameweek to last week's ratings, because past
     inputs change between runs: the new-player priors and red-card factors are rebuilt just before this stage, part
@@ -486,6 +501,8 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
     youth_start = set()                 # players whose rating started from a youth row
     prematch_rows = []
     last_group = {}                     # player -> group of his last match with a slot
+    filter_var = {}                     # player -> [npxG, xAG] rating variance (the filter only)
+    drift_npxg_cb = filter_drift(ALPHA_NPG_CB)
     entrant_states = {}                 # player -> entrant position-update state
     n_shifted = 0
     # Lookups built once: scanning the tables on every row took most of the run.
@@ -498,6 +515,7 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
         if minutes <= 0:
             continue
         entrant_start = None                 # (entry type, Pos) when an entrant's segment starts at this row
+        reblended = False
         player = row["Player"]
         venue = row["Venue"]
         opp = row["Opponent"]
@@ -526,13 +544,15 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
                     blended_npxg = w * prev_npxg_rating + (1 - w) * initial_npxg
                     blended_xag = w * prev_xag_rating + (1 - w) * initial_xag
                     ratings[player] = (blended_npxg, blended_xag)
+                    reblended = True
                     entrant_start = ("second season", initial_row["Pos"].values[0])
 
         venue_coef = venue_coefficient(venue, HOME_ADVANTAGE)
         opp_concede = concede_lu.get((season, row["Team"], opp, venue), AVG_NPG_CONCEDED)
         opp_ratio = opp_concede / AVG_NPG_CONCEDED
 
-        if player in ratings:
+        starting = player not in ratings
+        if not starting:
             npxg_rating, xag_rating = ratings[player]
         else:
             # First match: start from his latest transfers.csv row up to this season. Not an exact-season match: a
@@ -551,6 +571,24 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
         prior_matches = row["PriorMatches"]
         k_prior = PRIOR_K_YOUTH if player in youth_start else PRIOR_K
         alpha_xag = learning_rate(prior_matches, k_prior, ALPHA, minutes)
+
+        # The row's position group decides the npxG floor (or the filter's npxG drift).
+        grp = _MATCH_GROUP.get(row["_MatchPos"]) if isinstance(row["_MatchPos"], str) else None
+        if grp is None:
+            grp = last_group.get(player, _find_listed_group(ctx.listed_groups, player, row["_PosSeason"]))
+        if grp is not None:
+            last_group[player] = grp
+        if FILTER_NPXG:
+            # The filter (§234, §308): a rating starts, or restarts at a returner's blend, with variance 1 / K (the
+            # starting rating worth K full matches); before each later match it grows by the drift, so the rating
+            # keeps learning; each match's weight is filter_gain, which a cameo barely uses up.
+            if starting or reblended:
+                filter_var[player] = [1.0 / k_prior, 1.0 / k_prior]
+            else:
+                filter_var[player][0] += drift_npxg_cb if grp == "CB" else FILTER_DRIFT["npxG"]
+                filter_var[player][1] += FILTER_DRIFT["xAG"]
+            if FILTER_XAG:
+                alpha_xag = filter_gain(filter_var[player][1], minutes)
 
         state = None
         if POS_UPDATE:
@@ -599,13 +637,10 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
                                   float(pred_xag_90), float(weight),
                                   float(opp_ratio), str(row["_IsStarter"])))
 
-        # The row's position group decides the npxG floor.
-        grp = _MATCH_GROUP.get(row["_MatchPos"]) if isinstance(row["_MatchPos"], str) else None
-        if grp is None:
-            grp = last_group.get(player, _find_listed_group(ctx.listed_groups, player, row["_PosSeason"]))
-        if grp is not None:
-            last_group[player] = grp
-        alpha_npxg = learning_rate(prior_matches, k_prior, ALPHA_NPG_CB if grp == "CB" else ALPHA_NPG, minutes)
+        if FILTER_NPXG:
+            alpha_npxg = filter_gain(filter_var[player][0], minutes)
+        else:
+            alpha_npxg = learning_rate(prior_matches, k_prior, ALPHA_NPG_CB if grp == "CB" else ALPHA_NPG, minutes)
         updated_npxg, updated_xag = pred_npxg_90 > 0, pred_xag_90 > 0
         npxg_rating = update_rating(npxg_rating, npxg90, pred_npxg_90, alpha_npxg)
         xag_rating = update_rating(xag_rating, xag90, pred_xag_90, alpha_xag)
@@ -629,6 +664,9 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
                 state["sw"] += weight
                 state["swr"][0] += weight * position_rates.at[slot, 'NPG/90']
                 state["swr"][1] += weight * position_rates.at[slot, 'Assists/90']
+        if FILTER_NPXG:
+            filter_var[player][0] *= 1 - (alpha_npxg if updated_npxg else 0.0)
+            filter_var[player][1] *= 1 - (alpha_xag if updated_xag else 0.0)
         if not (np.isfinite(npxg_rating) and np.isfinite(xag_rating)):
             raise SystemExit(f"NaN rating for {player} ({season} v {opp}): NPG {npxg_rating}, assists {xag_rating}; "
                              f"check his transfers.csv rows (§185)")

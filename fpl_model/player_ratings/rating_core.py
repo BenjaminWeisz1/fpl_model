@@ -34,6 +34,20 @@ def learning_rate(prior_matches: int, k_prior: float, floor: float, minutes: flo
     return max(1 / (prior_matches + k_prior), floor) * (minutes / 90.0)
 
 
+def filter_gain(variance: float, minutes: float) -> float:
+    """Return the filter's update weight: the rating's variance over itself plus the match's reading noise.
+
+    Variance is in units of a full match's reading noise, so a match of m minutes reads with noise 90 / m: a cameo is
+    a noisy reading that moves the rating little and barely lowers its variance (§234, §308).
+    """
+    return variance / (variance + 90.0 / minutes)
+
+
+def filter_drift(steady_gain: float) -> float:
+    """Return the drift per match whose steady full-match gain is steady_gain: g^2 / (1 - g)."""
+    return steady_gain * steady_gain / (1 - steady_gain)
+
+
 def update_rating(rating: float, actual_per90: float, pred_per90: float, alpha: float) -> float:
     """Return the rating moved a share alpha of the way from its prediction towards the actual, multiplicatively.
 

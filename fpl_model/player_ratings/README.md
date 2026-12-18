@@ -8,14 +8,14 @@ Per-player non-penalty goals per 90 minutes (NPG) and assists per 90
 How well the goal/assist ratings predict each player-match.
 
 <!-- accuracy:start (tools/accuracy_report.py) -->
-*Computed 2026-12-04 by `tools/accuracy_report.py`.*
+*Computed 2026-12-18 by `tools/accuracy_report.py`.*
 
 | Held-out season | Rows | Target | Squared error, model | Squared error, baseline | Better by |
 |---|---|---|---|---|---|
 | 2025/26 | 11492 | npxG | 0.0260 | 0.0274 | 5.2% |
-| 2026/27 (to date) | 4009 | npxG | 0.0244 | 0.0266 | 8.5% |
+| 2026/27 (to date) | 4625 | npxG | 0.0262 | 0.0286 | 8.3% |
 | 2025/26 | 11492 | xAG | 0.0106 | 0.0118 | 10.8% |
-| 2026/27 (to date) | 4009 | xAG | 0.0103 | 0.0111 | 7.4% |
+| 2026/27 (to date) | 4625 | xAG | 0.0106 | 0.0129 | 17.6% |
 
 Per player-match: the match's npxG or xAG against the rating's prediction made before the match, times the minutes played. Baseline: the player's own average per 90 from his earlier matches (the league's, for his first), times the minutes played. The rating loop's settings were chosen with these seasons available, so the gain is a little flattering.
 <!-- accuracy:end -->
@@ -60,6 +60,9 @@ match history, with:
 - a position update for entrants: during a player's first two seasons, the position
   part of the starting rating moves towards the rates of the slots he has actually played.
 
+The per-match arithmetic (the prediction, the learning rate and the rating update) is in `rating_core.py`, shared
+with the research loop that runs the same rating on other leagues (`research/fotmob_history/`).
+
 ### new_player_priors.py, build_new_player_priors.py
 
 Goal/assist priors for players new to the PL. Arrivals from La Liga, Bundesliga,
@@ -86,7 +89,12 @@ Loop settings (each an environment setting in `fpl_model/config.py`):
 - a new player's starting rating counts as K = 16 matches of evidence (`GOAL_MODEL_PRIOR_K`);
 - the opponent factor is dampened to (concede / mean)^β with β = 0.7 for npxG and 0.8 for xAG, in the loop and in
   `build_simulation_features.py` (`GOAL_MODEL_OPP_BETA_NPG` / `_AST`);
-- learning-rate floors: 0.035 for npxG (`GOAL_MODEL_ALPHA_NPG`; `=0.025` reverts), 0.018 for centre-backs' npxG by
+- how a rating learns from each match (`GOAL_MODEL_SMOOTHING`): the npxG rating uses a filter that treats each match
+  as a noisy reading, so a cameo moves the rating little and doesn't use up its learning, with steady full-match rates
+  of 0.033 (0.018 for centre-backs' npxG by match position). Adopted by user decision: it improved npxG forecasts on
+  the Premier League and on four other leagues; for xAG it did not, so xAG keeps the schedule below; a season-end
+  check guards against harm (`=rule` reverts, `=filter` uses it for both);
+- learning-rate floors of that schedule: 0.035 for npxG (`GOAL_MODEL_ALPHA_NPG`; `=0.025` reverts), 0.018 for centre-backs' npxG by
   match position (`GOAL_MODEL_ALPHA_NPG_CB`; `=0.035` reverts) and 0.025 for xAG (`GOAL_MODEL_ALPHA`). A separate
   floor for each position was tested and failed;
 - the forward/centre-back xAG calibration (`GOAL_MODEL_XAG_CALIBRATION=fw_cb`; `=off` reverts) and the entrant

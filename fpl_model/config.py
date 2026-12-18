@@ -78,6 +78,13 @@ _SETTINGS = [
     Setting("GOAL_MODEL_XAG_CALIBRATION", "choice", "fw_cb", "expected assists calibrated to assists by match slot; fw_cb corrects Opta xA's bias for forwards and centre-backs",
             "§243-§244, §275", pending="season-end check, data/validation/xag_calibration_seasonend_2027/protocol.json",
             choices=("off", "fw_cb")),
+    Setting("GOAL_MODEL_SMOOTHING", "choice", "npxg",
+            "how a rating learns from each match: filter = a cameo-aware local-level filter, one drift rate per target "
+            "(centre-backs' npxG at their floor's steady gain); npxg = the filter for npxG, the rule for xAG; "
+            "rule = max(1 / (n + K), floor) x minutes / 90",
+            "§234, §308, §309", pending="npxg adopted by user decision (2026-12-18); season-end harm check, "
+            "data/validation/smoothing_filter_seasonend_2027/protocol.json; rule reverts",
+            choices=("rule", "npxg", "filter")),
     Setting("GOAL_MODEL_POS_UPDATE", "bool", True, "entrant position update in the loop", "§247, §249",
             pending="season-end re-score (AGENDA 'Arrivals and roles'); 0 reverts"),
     Setting("GOAL_MODEL_POS_UPDATE_C_NPG", "float", 0.4, "entrant position update strength, npxG", "§249"),
