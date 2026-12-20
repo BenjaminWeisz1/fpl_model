@@ -40,3 +40,6 @@ images/team-ratings.png
 images/Spreadex season projections/
 # Cloudflare wrangler cache (npx wrangler pages deploy)
 .wrangler/
+
+# Personal what-if scenarios (rerun part 2 with hand overrides in a sandbox), not published
+what_if/
