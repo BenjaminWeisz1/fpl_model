@@ -1,8 +1,10 @@
 """Draw three fixture tickers for the next 8 gameweeks to images/fdr/:
 
-    fixture_ticker_GW<nn>.png          (Overall) expected goal difference
-    fixture_ticker_GW<nn>_attack.png   (Attack)  expected goals scored: the opponent's defence, for attackers
-    fixture_ticker_GW<nn>_defense.png  (Defense) expected goals conceded, lower is easier: the opponent's attack
+    fixture_ticker_overall.png  (Overall) expected goal difference
+    fixture_ticker_attack.png   (Attack)  expected goals scored: the opponent's defence, for attackers
+    fixture_ticker_defense.png  (Defense) expected goals conceded, lower is easier: the opponent's attack
+
+Each run overwrites the three files, as the other weekly image folders do; the gameweeks are in each title.
 
     python -u -X utf8 -m fpl_model.optimizer.fixture_ticker
 
@@ -54,7 +56,7 @@ DARK_BAND_TEXT = "#ffffff"
 DARK_BAND = 1
 BLANK = "#1a2a3a"
 TICKERS = (  # (title suffix, score column, file suffix); every score is higher = easier
-    ("Overall", "Goal_Diff", ""),
+    ("Overall", "Goal_Diff", "_overall"),
     ("Attack", "Goals_For", "_attack"),
     ("Defense", "Goals_Against_Easiness", "_defense"),
 )
@@ -158,7 +160,7 @@ def main():
     orders, paths = {}, []
     for name, column, suffix in TICKERS:
         teams = sorted(code.values(), key=lambda t: run_score(t, column), reverse=True)
-        path = _IMAGES / f"fixture_ticker_GW{next_gw:02d}{suffix}.png"
+        path = _IMAGES / f"fixture_ticker{suffix}.png"
         draw(path, f"Fixture ticker GW{gws[0]}-{gws[-1]} ({name})", gws, teams, grid, lookup, f"Band_{column}")
         orders[name] = ", ".join(f"{t} {run_score(t, column):+.2f}" for t in teams)
         paths.append(path)

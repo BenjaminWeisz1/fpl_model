@@ -161,7 +161,7 @@ STAGES = [
         "summary_files": [],
     },
     {
-        # Fixture tickers for the next 8 gameweeks -> images/fdr/fixture_ticker_GW<nn>[_attack|_defense].png (§148). Reads only
+        # Fixture tickers for the next 8 gameweeks -> images/fdr/fixture_ticker_{overall,attack,defense}.png (§148), overwritten each run. Reads only
         # part-1 inputs (team_ratings_current.csv, match_results.csv, players_current.csv) plus live FPL fixtures,
         # so it runs here; rerun it by hand if a match moves later in the week.
         "label": "Fixture ticker (images/fdr)",
