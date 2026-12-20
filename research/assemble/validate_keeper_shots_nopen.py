@@ -1,9 +1,12 @@
-"""CHANGELOG §163, added at the user's request: arm K on penalty-free goals prevented.
+"""Retest the keeper shot-stopping term on goals prevented with penalties removed (added at the user's request).
 
-Same rule and fixed shrinkage as arm K. No per-kick xGOT is held, so penalties are removed by estimate: a kick has
-xGOT about 0.86 when scored (58 single-shot takers) and an assumed 0.80 when saved (7 misses and saves averaged 0.70).
-NP GP = GP - 0.80 x saved + 0.14 x penalties not saved. Constants fixed before scoring. No production writes.
-Run: python -u -X utf8 -m research.assemble.validate_keeper_shots_nopen
+The shot-stopping test (validate_keeper_shots.py, arm "k": the fixture model plus the keeper's shrunk goals prevented)
+rerun with the same rule and fixed shrinkage. No per-kick xGOT is held, so penalties are removed by estimate: a kick
+has xGOT about 0.86 when scored (58 single-shot takers) and an assumed 0.80 when saved (7 misses and saves averaged
+0.70), so non-penalty goals prevented = goals prevented - 0.80 x saved + 0.14 x penalties not saved. Constants fixed
+before scoring. Writes results_nopen.json under data/validation/keeper_shots_20261101/; no production writes (§163).
+
+    python -u -X utf8 -m research.assemble.validate_keeper_shots_nopen
 """
 import json
 

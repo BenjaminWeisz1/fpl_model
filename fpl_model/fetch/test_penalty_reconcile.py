@@ -1,4 +1,4 @@
-"""penalty_log.csv reconciliation (CHANGELOG §73, §80); synthetic frames plus a check on live data."""
+"""Tests of the penalty-column reconciliation with penalty_log.csv: synthetic frames, plus a check on live data (§73, §80)."""
 import unittest
 
 import pandas as pd
@@ -40,7 +40,7 @@ class PenaltyReconcileTests(unittest.TestCase):
         out, report = pr.reconcile_player_stats(stats(), log([(2026, "Home", "A", "X", "Y", "TRUE")]))
         self.assertEqual(out.loc[0, ["PK", "PKatt", "NPG"]].tolist(), [1, 1, 1])
         self.assertEqual(report["rows_changed"], 1)
-        pd.testing.assert_series_equal(out.loc[3], stats().loc[3])  # fbref row untouched (NaN-aware)
+        pd.testing.assert_series_equal(out.loc[3], stats().loc[3])  # The fbref row is untouched, NaN-aware.
 
     def test_team_separates_a_mid_season_transfer(self):
         out, _ = pr.reconcile_player_stats(stats(), log([(2025, "Away", "Mover", "New", "Z", "TRUE")]))
@@ -66,8 +66,8 @@ class PenaltyReconcileTests(unittest.TestCase):
         out, report = pr.reconcile_match_results(results(), log([(2026, "Home", "A", "X", "Y", "TRUE")]))
         self.assertEqual(out.loc[0, ["Home_PK", "Home_PKatt", "Home_NPG"]].tolist(), [1, 1, 1])
         self.assertAlmostEqual(out.loc[0, "Home_NPxG_Adj"], 2.5 - 0.79)
-        self.assertEqual(out.loc[1, "Home_NPxG_Adj"], 1.234567)  # unchanged match keeps its exact value
-        self.assertTrue(pd.isna(out.loc[2, "Home_PK"]))  # pre-FPL season untouched
+        self.assertEqual(out.loc[1, "Home_NPxG_Adj"], 1.234567)  # An unchanged match keeps its exact value.
+        self.assertTrue(pd.isna(out.loc[2, "Home_PK"]))  # A pre-FPL season is untouched.
         self.assertEqual(report["rows_changed"], 1)
 
     def test_idempotent(self):
@@ -89,21 +89,21 @@ class PenaltyReconcileTests(unittest.TestCase):
     def test_npxg_excludes_penalty_xg(self):
         out, report = pr.reconcile_player_stats(stats(), log([(2026, "Home", "A", "X", "Y", "TRUE")]))
         self.assertAlmostEqual(out.loc[0, "npxG"], 0.21)
-        self.assertEqual(out.loc[0, "xG"], 1.0)  # raw FPL xG kept
-        self.assertEqual(out.loc[3, "npxG"], 0.4)  # fbref npxG untouched
+        self.assertEqual(out.loc[0, "xG"], 1.0)  # Raw FPL xG is kept.
+        self.assertEqual(out.loc[3, "npxG"], 0.4)  # fbref npxG is untouched.
         self.assertEqual(report["rows_changed"], 1)
 
     def test_player_stats_idempotent(self):
         lg = log([(2026, "Home", "A", "X", "Y", "TRUE"), (2026, "Home", "A", "X", "Y", "FALSE")])
         once, _ = pr.reconcile_player_stats(stats(), lg)
         twice, report = pr.reconcile_player_stats(once, lg)
-        self.assertAlmostEqual(once.loc[0, "npxG"], 0.0)  # 1.0 - 2 x 0.79, clipped at zero
+        self.assertAlmostEqual(once.loc[0, "npxG"], 0.0)  # 1.0 - 2 x 0.79, clipped at zero.
         self.assertEqual(report["rows_changed"], 0)
         pd.testing.assert_frame_equal(once, twice)
 
     def test_rebuild_with_counts_already_right_still_fixes_npxg(self):
-        # build_player_match_stats.py restores raw FPL npxG = xG with PKatt already correct;
-        # a shift-by-change rule would miss this row, the recompute does not.
+        # build_player_match_stats.py restores raw FPL npxG = xG with PKatt already correct: a rule that only shifts
+        # changed counts would miss this row, so the reconcile recomputes.
         raw = stats()
         raw.loc[0, ["PK", "PKatt", "NPG"]] = [1, 1, 1]
         out, _ = pr.reconcile_player_stats(raw, log([(2026, "Home", "A", "X", "Y", "TRUE")]))
@@ -127,7 +127,7 @@ class PenaltyReconcileTests(unittest.TestCase):
     @pytest.mark.needs_data
     def test_live_summed_player_npxg_matches_team_penalties(self):
         # Sum of player npxG = sum of player xG - 0.79 x the team's PKatt in match_results.csv.
-        # (Not compared with NPxG_Adj itself, which holds the user's game-state adjustments.)
+        # Not compared with NPxG_Adj itself, which holds hand-made game-state adjustments.
         ps = pd.read_csv(pr.PLAYER_STATS_FILE, encoding="utf-8-sig", low_memory=False)
         mr = pd.read_csv(pr.MATCH_RESULTS_FILE, low_memory=False)
         ps = ps[ps["Data_Source"].eq("FPL_API") & (ps["Season"] >= pr.FIRST_FPL_SEASON)]

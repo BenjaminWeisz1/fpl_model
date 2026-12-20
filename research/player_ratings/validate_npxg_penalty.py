@@ -1,14 +1,11 @@
-"""
-Check 4 of the FPL-era npxG penalty fix (CHANGELOG §80).
+"""Check that removing penalties from FPL-era npxG changed only penalty takers' goal/assist ratings.
 
-Compares the §78 baseline GOAL_MODEL_PREMATCH_LOG run (penalty-inclusive FPL-era npxG) with a
-run on the fixed data, under data/validation/npxg_penalty_20261028/:
-  identity  players with no FPL-era penalty attempt: logged pre-match rows and final ratings
-            exactly identical;
-  effect    penalty takers' final NPG/90 and Assists/90 before and after.
+Compares the pre-match log of the opponent-lookup baseline run (penalty-inclusive FPL-era npxG) with a run on the
+fixed data, both under data/validation/: players with no FPL-era penalty attempt must have identical pre-match rows
+and final ratings; for takers it reports final NPG/90 and Assists/90 before and after. Writes results.json in
+npxg_penalty_20261028/. The fourth check of the npxG penalty fix (§78, §80).
 
-Run locally (after the logged run):
-    python -m research.player_ratings.validate_npxg_penalty
+    python -m research.player_ratings.validate_npxg_penalty   # after the GOAL_MODEL_PREMATCH_LOG run
 """
 import json
 

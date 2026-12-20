@@ -1,31 +1,14 @@
-"""
-Converts the raw Excel paste from FPL Review's penalty-share page into a
-clean penalty_share.csv.
+"""Turn a hand-pasted FPL Review penalty-share table into penalty_share.csv.
 
-The source paste has THREE rows per player (as of this version): a stats row
-(team code, price, GW values, avg, elite own%), a name row
-("{Name}{Team} • {Pos}"), and a third row containing either a bare number
-(observed: 86, 93, 84, 11, 0...) or a dash "-" for fringe/bench players
-(backup goalkeepers, academy players, squad depth generally) -- likely some
-kind of starts-confidence or minutes-projection metric that's undefined for
-players unlikely to feature. That third row is skipped and discarded either
-way, since nothing in this pipeline currently needs it -- but its presence
-and shape is validated on every run specifically so that if the website's
-layout changes again, this script fails loudly with a clear diagnostic
-rather than silently mis-parsing the way the 2-row version did when this
-3-row structure was first introduced.
+The fallback when there is no FPL Review capture (fpl_model/fplreview/FPLREVIEW.md writes the same file from it).
+Copy FPL Review's penalty-share page into Excel, save it as review_pk_share.xlsx in data/current, then run this
+before part 2. Writes penalty_share.csv: Player, Team, Price and one plain decimal share per gameweek (0.94, not
+94%), GW1 = the coming gameweek.
 
-An earlier version of this script assumed exactly 2 rows per player -- that
-assumption broke when FPL Review added the mystery third row, causing
-progressive misalignment that cascaded into most rows failing to parse.
+Each player takes three rows in the paste: stats (team code, price, gameweek shares), name ("{Name}{Team} • {Pos}")
+and a bare number or "-" that nothing here uses. The third row's shape is checked on every run, so a layout change
+fails loudly instead of shifting every later player by a row.
 
-Output values are plain decimals (0.94, not "94%") -- build_penalty_predictions.py
-expects this directly.
-
-Usage: copy-paste from FPL Review into Excel, save as review_pk_share.xlsx
-in this folder, then run this script.
-
-Run locally:
     python -m fpl_model.minutes_penalties_cs.clean_penalty_share_paste
 """
 import re
@@ -38,7 +21,7 @@ from fpl_model.forecast_horizon import GAMEWEEKS, HORIZON  # noqa: E402  (the pa
 RAW_FILE = paths.current_file("review_pk_share.xlsx", root=paths.CURRENT)
 OUT_FILE = paths.current_file("penalty_share.csv", root=paths.CURRENT)
 
-MYSTERY_ROW_PATTERN = re.compile(r"^(\d+(\.\d+)?|-)$")
+THIRD_ROW_PATTERN = re.compile(r"^(\d+(\.\d+)?|-)$")
 
 
 def main():
@@ -60,12 +43,12 @@ def main():
 
     rows = []
     skipped = []
-    mystery_row_mismatches = 0
+    third_row_mismatches = 0
     i = 0
     while i < len(data) - 2:
         stats_row = data.iloc[i]
         name_row = data.iloc[i + 1]
-        mystery_row = data.iloc[i + 2]
+        third_row = data.iloc[i + 2]
 
         if pd.isna(stats_row[0]) or pd.isna(name_row[0]):
             i += 1
@@ -89,13 +72,12 @@ def main():
             i += 3
             continue
 
-        # validate the mystery third row matches the expected bare-number
-        # shape -- if it doesn't, the layout has likely shifted again
-        mystery_val = mystery_row[0]
-        if pd.isna(mystery_val) or not MYSTERY_ROW_PATTERN.match(str(mystery_val).strip()):
-            mystery_row_mismatches += 1
+        # A third row of another shape means the page layout has changed.
+        third_val = third_row[0]
+        if pd.isna(third_val) or not THIRD_ROW_PATTERN.match(str(third_val).strip()):
+            third_row_mismatches += 1
 
-        gw_values = stats_row[2:2 + HORIZON].tolist()  # relabelled GW1..GW<HORIZON>, GW1 = next round
+        gw_values = stats_row[2:2 + HORIZON].tolist()  # Relabelled GW1 to GW<HORIZON>, GW1 = the coming round.
         rows.append({"Player": player, "Team": team, "Price": price,
                      **{f"GW{gw}": v for gw, v in zip(GAMEWEEKS, gw_values)}})
         i += 3
@@ -105,10 +87,10 @@ def main():
         for s in skipped:
             print(f"  {s}")
 
-    if mystery_row_mismatches > 0:
-        print(f"\nWARNING: {mystery_row_mismatches} of {len(rows)} parsed players had a "
+    if third_row_mismatches > 0:
+        print(f"\nWARNING: {third_row_mismatches} of {len(rows)} parsed players had a "
               f"third row that didn't match the expected bare-number pattern. This may mean "
-              f"the site's layout has changed AGAIN (e.g. a 4th row added, or the mystery "
+              f"the site's layout has changed (e.g. a 4th row added, or the third "
               f"row's content changed) -- results were still written, but verify them "
               f"carefully rather than trusting this run blindly.")
 

@@ -1,30 +1,15 @@
-"""
-Fills penalty_log.csv automatically from Understat shot data (CHANGELOG §75), then
-reconciles player_match_stats.csv and match_results.csv with the log (§73).
+"""Append every league penalty that penalty_log.csv lacks, from Understat (to 2025/26) and FotMob (from 2026/27).
 
-Understat's cached getMatchData payloads (data/raw/understat/matches/, downloaded
-each week by fetch_understat.py) list every shot with its `situation`; a penalty is
-situation == "Penalty", scored if result == "Goal". On 2025/26 this reproduced the
-manual log exactly (92 attempts, 77 scored, player by player), and in 2026/27 it
-found two scored penalties the log lacked (Saka v Sunderland, Groß v Coventry),
-both corroborated by FPL goals and Sofascore penalties won.
+A penalty is a shot with situation "Penalty", scored when it ended in a goal. Understat's cached match pages are
+mapped to project names through understat_match_positions.csv and player_match_positions.csv; FotMob's shots
+(fotmob_shots.csv) are already keyed to project names. Additions are audited in penalty_log_understat_additions.csv
+and penalty_log_fotmob_additions.csv; then penalty_reconcile rewrites PK, PKatt and NPG in player_match_stats.csv
+and match_results.csv from the log. Part-1 stage, after fetch_fotmob_matches and build_position_crosswalk.
 
-Players and sides are mapped to project names through understat_match_positions.csv
-(match, Understat player -> team/opponent/venue) and player_match_positions.csv
-(-> project Player), so this runs after the position crosswalk stage.
+The log is the single source of truth and is only ever appended to: a log row the source lacks is kept and
+reported, an unmappable penalty is reported and skipped, and a changed taker or outcome is held for a hand fix
+(§73, §75, §197, §290).
 
-The log stays the single source of truth and is only ever appended to:
-  * a penalty Understat has and the log lacks is appended (same columns, BOM, CRLF)
-    and recorded in penalty_log_understat_additions.csv;
-  * a log row Understat lacks is kept and printed as a warning (a manual entry, or
-    Understat not yet updated);
-  * a penalty whose player cannot be mapped is printed and skipped.
-
-From 2026 (CHANGELOG §197) the penalties of those seasons come from FotMob instead (fotmob_shots.csv: situation
-"Penalty", scored if the event is a goal; players already keyed to project names), with the same append-only rules;
-FotMob additions are audited in penalty_log_fotmob_additions.csv. Understat files of those seasons are not read.
-
-Run locally (after fetch_fotmob_matches.py and build_position_crosswalk.py):
     python -m fpl_model.fetch.penalty_log_understat [--dry-run]
 """
 import argparse
@@ -44,10 +29,11 @@ CROSSWALK_FILE = paths.current_file("player_match_positions.csv", root=paths.CUR
 ADDITIONS_FILE = paths.current_file("penalty_log_understat_additions.csv", root=paths.CURRENT)
 FOTMOB_ADDITIONS_FILE = paths.current_file("penalty_log_fotmob_additions.csv", root=paths.CURRENT)
 KEY = ["Season", "Team", "Opponent", "Venue", "Player", "Scored"]
+MATCH = ["Season", "Team", "Opponent", "Venue"]
 
 
 def understat_penalties(first_season=penalty_reconcile.FIRST_FPL_SEASON):
-    """Every Understat penalty shot from first_season on, with project names where mappable."""
+    """Return every Understat penalty from first_season until FotMob takes over, with project names where mappable."""
     positions = pd.read_csv(POSITIONS_FILE, encoding="utf-8-sig", low_memory=False)
     positions = positions[(positions["Season"] >= first_season) & (positions["Season"] < FOTMOB_FIRST_SEASON)]
     sides = positions[["Season", "MatchID_Understat", "Player_ID_Understat", "Team", "Opponent", "Venue"]] \
@@ -72,7 +58,7 @@ def understat_penalties(first_season=penalty_reconcile.FIRST_FPL_SEASON):
 
 
 def fotmob_penalties():
-    """Every FotMob penalty shot from FOTMOB_FIRST_SEASON on (players keyed to project names by fetch_fotmob_matches)."""
+    """Return every FotMob penalty from FOTMOB_FIRST_SEASON on; fetch_fotmob_matches already keys players to project names."""
     s = pd.read_csv(FOTMOB_SHOTS, encoding="utf-8-sig", low_memory=False)
     s = s[(s["Season"] >= FOTMOB_FIRST_SEASON) & (s["Situation"] == "Penalty")]
     return pd.DataFrame({"MatchID_FotMob": s["MatchID_FotMob"].astype(int), "FotMob_Player": s["Player_FotMob"],
@@ -82,7 +68,17 @@ def fotmob_penalties():
 
 
 def compare(log, pens, id_col="MatchID_Understat", name_col="Understat_Player"):
-    """(rows to append, log rows the source lacks, unmapped penalties), counting repeats."""
+    """Compare the log with a source's penalties, counting repeats of the same key.
+
+    Args:
+        log: penalty_log.csv with Venue and a boolean Scored.
+        pens: The source's penalties (understat_penalties or fotmob_penalties).
+        id_col: The source's match id column.
+        name_col: The source's player name column.
+
+    Returns:
+        (rows to append, log rows the source lacks, penalties with no project player).
+    """
     log = log.copy()
     log["Player"] = log["Player"].replace(penalty_reconcile.ALIASES)
     seasons = set(pens["Season"].dropna())
@@ -92,26 +88,33 @@ def compare(log, pens, id_col="MatchID_Understat", name_col="Understat_Player"):
     pens["Season"] = pens["Season"].astype(int)
     have = log.groupby(KEY).size()
     want = pens.groupby(KEY).size()
-    counts = pd.concat([have.rename("log"), want.rename("understat")], axis=1).fillna(0).astype(int)
+    counts = pd.concat([have.rename("log"), want.rename("source")], axis=1).fillna(0).astype(int)
     add, extra = [], []
     for key, row in counts.iterrows():
-        source = pens.set_index(KEY).loc[[key]] if row["understat"] else None
-        for i in range(row["understat"] - row["log"]):
+        source = pens.set_index(KEY).loc[[key]] if row["source"] else None
+        for i in range(row["source"] - row["log"]):
             add.append(dict(zip(KEY, key)) | {id_col: int(source[id_col].iloc[i]),
                                                "Minute": int(source["Minute"].iloc[i]),
                                                name_col: source[name_col].iloc[i]})
-        if row["log"] > row["understat"]:
-            extra.append(dict(zip(KEY, key)) | {"log": int(row["log"]), "understat": int(row["understat"])})
+        if row["log"] > row["source"]:
+            extra.append(dict(zip(KEY, key)) | {"log": int(row["log"]), "source": int(row["source"])})
     return pd.DataFrame(add), extra, unmapped
 
 
-MATCH = ["Season", "Team", "Opponent", "Venue"]
-
 
 def hold_corrections(add, extra):
-    """(additions to make, additions held): an addition in a match where the log also has a penalty the source no
-    longer shows is a correction (taker or outcome changed, e.g. by FotMob's re-pull, §290). Appending it would count
-    the penalty twice, so it is held and reported for a hand fix of penalty_log.csv."""
+    """Split additions into those to make and those held for a hand fix.
+
+    An addition in a match where the log also has a penalty the source no longer shows is a correction (the taker or
+    outcome changed, for example in FotMob's re-pull). Appending it would count the penalty twice (§290).
+
+    Args:
+        add: Rows to append, from compare.
+        extra: Log rows the source lacks, from compare.
+
+    Returns:
+        (additions to make, additions held).
+    """
     if not len(add) or not extra:
         return add, add.iloc[0:0]
     changed = {tuple(r[k] for k in MATCH) for r in extra}
@@ -120,6 +123,7 @@ def hold_corrections(add, extra):
 
 
 def append_to_log(add, path=penalty_reconcile.PENALTY_LOG_FILE, id_col="MatchID_Understat"):
+    """Append rows to penalty_log.csv as text, in its own line endings, so no existing row is rewritten."""
     raw = path.read_bytes()
     newline = "\r\n" if b"\r\n" in raw else "\n"
     if not raw.endswith(newline.encode()):

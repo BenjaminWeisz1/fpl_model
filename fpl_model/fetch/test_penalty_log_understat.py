@@ -1,4 +1,4 @@
-"""Automatic penalty log from Understat shots (CHANGELOG §75); synthetic frames, no network."""
+"""Tests of the automatic penalty log from Understat and FotMob shots: synthetic frames, no network (§75)."""
 import tempfile
 import unittest
 from pathlib import Path

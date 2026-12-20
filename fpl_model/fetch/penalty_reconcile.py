@@ -1,22 +1,14 @@
-"""
-Reconciles FPL-era penalty columns with the manual penalty_log.csv (CHANGELOG §73).
+"""Rewrite the FPL-era penalty columns of player_match_stats.csv and match_results.csv from penalty_log.csv.
 
-The fetchers used to read the log only when a match row was first appended, so a
-penalty logged (or corrected) after its match was fetched never reached the data.
-This recomputes, for every FPL-era row (Season >= FIRST_FPL_SEASON):
-  player_match_stats.csv  PK, PKatt from the log; NPG = Goals - PK;
-                          npxG = xG - 0.79 * PKatt, where xG is FPL's penalty-inclusive
-                          expected_goals (CHANGELOG §80)
-  match_results.csv       Home_/Away_PK, _PKatt from the log; _NPG = _Goals - _PK;
-                          _NPxG_Adj shifted by -0.79 per change in PKatt, so any
-                          hand edit to NPxG_Adj survives.
-Only those columns change; every other value and the row order are preserved. Both
-fetchers call reconcile_* on every run, and this script applies it once directly.
+For every row from FIRST_FPL_SEASON on: PK and PKatt come from the log, NPG = Goals - PK, and npxG = xG - 0.79 x
+PKatt, where xG is FPL's penalty-inclusive expected_goals; match_results' NPxG_Adj moves by 0.79 per changed attempt.
+Only those columns change, edited as text, so every other value and the row order keep their exact form. Called by
+penalty_log_understat (part 1) on every run; run directly to see or apply the changes.
 
-Run locally (dry run prints the changes; --apply writes them):
-    python -m fpl_model.fetch.penalty_reconcile [--apply]
-One-off (§80): add the xG column, filled from the then penalty-inclusive FPL-era npxG:
-    python -m fpl_model.fetch.penalty_reconcile --migrate-xg --apply
+Never set these columns by hand: the log is their source and this rewrites them each run (§73, §80).
+
+    python -m fpl_model.fetch.penalty_reconcile [--apply] [--report PATH]
+    python -m fpl_model.fetch.penalty_reconcile --migrate-xg --apply   # one-off: add the xG column (§80)
 """
 import argparse
 import json
@@ -32,9 +24,10 @@ MATCH_RESULTS_FILE = paths.current_file("match_results.csv", root=paths.CURRENT)
 PENALTY_LOG_FILE = paths.current_file("penalty_log.csv", root=paths.CURRENT)
 
 FIRST_FPL_SEASON = 2025
+# The xG FPL's expected_goals gives every penalty attempt (Opta's penalty xG), removed to get npxG.
 PEN_XG_VALUE = 0.79
 
-# penalty_log.csv name -> player_match_stats.csv name, for takers whose FPL name differs
+# Takers whose penalty_log.csv name differs from player_match_stats.csv's.
 ALIASES = {
     "Raúl Jiménez Rodríguez": "Raúl Jiménez",
     "Hwang Hee-Chan": "Hwang Hee-chan",
@@ -43,6 +36,7 @@ ALIASES = {
 
 
 def load_log(path=PENALTY_LOG_FILE):
+    """Return penalty_log.csv with project names, Venue and a boolean is_scored."""
     log = pd.read_csv(path, encoding="utf-8-sig")
     log["Player"] = log["Player"].replace(ALIASES)
     log["is_scored"] = log["Scored"].astype(str).str.strip().str.upper() == "TRUE"
@@ -50,7 +44,18 @@ def load_log(path=PENALTY_LOG_FILE):
 
 
 def reconcile_player_stats(stats, log):
-    """Returns (updated stats, report). Rows outside the FPL era are untouched."""
+    """Return player_match_stats rows with the log's penalty columns, and a report of what changed.
+
+    Args:
+        stats: player_match_stats.csv.
+        log: load_log().
+
+    Returns:
+        (updated stats, report). Rows outside the FPL era are untouched.
+
+    Raises:
+        ValueError: FPL-era rows lack the penalty-inclusive xG column, or the log gives more scored penalties than goals.
+    """
     out = stats.copy()
     # Team is part of the key: a mid-season transfer can face the same opponent at the
     # same venue twice in one season (Semenyo, 2025/26).
@@ -92,7 +97,15 @@ def reconcile_player_stats(stats, log):
 
 
 def reconcile_match_results(results, log):
-    """Returns (updated results, report). Seasons before the FPL era are untouched."""
+    """Return match_results rows with the log's penalty columns, and a report of what changed.
+
+    Args:
+        results: match_results.csv.
+        log: load_log().
+
+    Returns:
+        (updated results, report). Seasons before the FPL era are untouched.
+    """
     out = results.copy()
     per = log.groupby(["Season", "Team", "Opponent", "Venue"]).agg(
         PKatt=("is_scored", "size"), PK=("is_scored", "sum"))
@@ -108,8 +121,7 @@ def reconcile_match_results(results, log):
         out.loc[fpl, f"{side}_PK"] = pk
         out.loc[fpl, f"{side}_PKatt"] = att
         out.loc[fpl, f"{side}_NPG"] = out.loc[fpl, f"{side}_Goals"] - pk
-        # Shift NPxG_Adj only where the attempt count changed, so other values (and hand
-        # edits) keep their exact text.
+        # Shift NPxG_Adj only where the attempt count changed, so other values and hand edits keep their exact text.
         moved = delta_att[delta_att != 0].index
         out.loc[moved, f"{side}_NPxG_Adj"] = (out.loc[moved, f"{side}_NPxG_Adj"]
                                               - PEN_XG_VALUE * delta_att[moved]).round(4)
@@ -126,6 +138,7 @@ def reconcile_match_results(results, log):
 
 
 def warn(report, label):
+    """Print the report's log rows that match no data row and the npxG values clipped at 0."""
     for k in ("unmatched_log_rows", "unmatched_log_team_matches"):
         if report.get(k):
             print(f"WARNING ({label}): {len(report[k])} penalty_log rows match no data row "
@@ -136,8 +149,10 @@ def warn(report, label):
 
 
 def migrate_xg(apply):
-    """One-off (§80): append the xG column, copying the exact text of FPL-era npxG (still
-    penalty-inclusive at that point); fbref rows stay blank."""
+    """Add the xG column once, copying FPL-era npxG's exact text while it was still penalty-inclusive (§80).
+
+    fbref rows stay blank. Refuses to run when the column exists.
+    """
     text = pd.read_csv(PLAYER_STATS_FILE, dtype=str, keep_default_na=False, encoding="utf-8-sig")
     if "xG" in text.columns:
         raise ValueError("player_match_stats.csv already has an xG column")
@@ -149,7 +164,15 @@ def migrate_xg(apply):
 
 
 def reconcile_files(apply, report_path=None):
-    """Reconcile both data files with the log; with `apply`, write only the changed cells."""
+    """Reconcile both data files with the log and print what changed.
+
+    Args:
+        apply: Write the changed cells; otherwise only report them.
+        report_path: Optional JSON file for the full report.
+
+    Returns:
+        (player_match_stats report, match_results report).
+    """
     log = load_log()
     stats = pd.read_csv(PLAYER_STATS_FILE, encoding="utf-8-sig", low_memory=False)
     results = pd.read_csv(MATCH_RESULTS_FILE, encoding="utf-8-sig", low_memory=False)
@@ -170,22 +193,11 @@ def reconcile_files(apply, report_path=None):
     return rs, rr
 
 
-def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--apply", action="store_true")
-    parser.add_argument("--report", type=Path, default=None)
-    parser.add_argument("--migrate-xg", action="store_true")
-    args = parser.parse_args()
-    if args.migrate_xg:
-        migrate_xg(args.apply)
-        if not args.apply:
-            return  # the dry-run reconcile needs the column on disk
-    reconcile_files(args.apply, args.report)
-
-
 def write_cells(path, old, new, cols, encoding):
-    """Rewrite only the cells whose value changed, editing the file as text so every other
-    cell keeps its exact original text (a typed round trip turns e.g. '0.00' into '0.0')."""
+    """Rewrite only the cells whose value changed, editing the file as text.
+
+    Every other cell keeps its exact original text: a typed round trip would turn 0.00 into 0.0.
+    """
     text = pd.read_csv(path, dtype=str, keep_default_na=False, encoding=encoding)
     assert len(text) == len(old) == len(new)
     if all(((old[c] == new[c]) | (old[c].isna() & new[c].isna())).all() for c in cols):
@@ -201,6 +213,19 @@ def write_cells(path, old, new, cols, encoding):
             else:
                 text.at[i, c] = str(int(v))
     to_csv_atomic(text, path, index=False, encoding=encoding)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--apply", action="store_true")
+    parser.add_argument("--report", type=Path, default=None)
+    parser.add_argument("--migrate-xg", action="store_true")
+    args = parser.parse_args()
+    if args.migrate_xg:
+        migrate_xg(args.apply)
+        if not args.apply:
+            return  # the dry-run reconcile needs the column on disk
+    reconcile_files(args.apply, args.report)
 
 
 if __name__ == "__main__":
