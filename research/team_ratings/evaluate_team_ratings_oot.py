@@ -121,7 +121,7 @@ import numpy as np
 import pandas as pd
 
 from fpl_model import paths
-from fpl_model.minutes_penalties_cs.build_penalty_predictions import PEN_ATTEMPTS_PER_NPG
+from fpl_model.league_rates import penalty_rates
 from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE, alpha, beta, money_weight
 
 # Production clean-sheet definition (build_simulation_features.py:147-150):
@@ -129,6 +129,7 @@ from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE, alpha, be
 # goals (attempts-per-NPG x 0.79 conversion), scored against ACTUAL goals
 # conceded (penalties included). The 0.79 is inline in production; keep the
 # two in step if it ever changes.
+PEN_ATTEMPTS_PER_NPG, _ = penalty_rates()
 CS_PEN_GOAL_MULT = 1 + PEN_ATTEMPTS_PER_NPG * 0.79
 
 MATCH_RESULTS_FILE = paths.current_file("match_results.csv", root=paths.CURRENT)

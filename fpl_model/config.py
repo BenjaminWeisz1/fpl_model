@@ -94,6 +94,13 @@ _SETTINGS = [
     Setting("GOAL_MODEL_NEW_PRIORS_FILE", "path", None, "research: new-player priors file (default the production one)",
             "§103"),
     # points, bonus and cards
+    Setting("PENALTY_RATE", "choice", "regime",
+            "team penalty attempts per forecast non-penalty goal: regime = seasons since PGMOL's 2024/25 handball and "
+            "VAR guidance, pooled toward 2021/22-2023/24 (league_rates.penalty_rates); pooled = attempts per "
+            "player-row NPG over every season",
+            "§311-§313", pending="regime adopted by user decision against the §311 rule (2026-12-20); season-end check, "
+            "data/validation/penalty_level_seasonend_2027/protocol.json; pooled reverts",
+            choices=("regime", "pooled")),
     Setting("BONUS_SAVE_FIXTURE", "bool", True, "keeper saves in the bonus simulation follow the fixture", "§165",
             pending="adopted by user decision against the rule; keeper-save refit at season end"),
     Setting("CARD_ROLE_MIX", "choice", "forecast", "how a fixture's minutes split into starts and cameos for cards",

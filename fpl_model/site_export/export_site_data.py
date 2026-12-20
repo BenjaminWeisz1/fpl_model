@@ -24,11 +24,11 @@ ratings.json (Player ratings page), one row per player, each value per 90 v an a
                 (forecast_horizon.week_weights): the more distant the gameweek, the lower its weight (user, 2026-11-11)
     share       mean of penalty_share.csv's HORIZON weekly shares
     npg         player_ratings.csv NPG;  assists: Assists;  defcon: Defcon (chance of the threshold in 90 minutes)
-    team_att90  the team's penalty attempts per 90 = Attack_Rating x PEN_ATTEMPTS_PER_NPG. predict_fixture_goals.py's
-                goals = Attack x (opponent Defense / mean_npg) x venue factor; an average opponent's Defense is
+    team_att90  the team's penalty attempts per 90 = Attack_Rating x attempts per goal (league_rates.penalty_rates()).
+                predict_fixture_goals.py's goals = Attack x (opponent Defense / mean_npg) x venue factor; an average opponent's Defense is
                 mean_npg and a neutral venue's factor is 1, so the team's NPG v an average opponent is its Attack_Rating
     conversion  build_penalty_predictions.build_conversion_rates (0.79 without history, as there)
-    cs          exp(-xGC) with xGC = Defense_Rating x (1 + PEN_ATTEMPTS_PER_NPG x conversion), the formula of
+    cs          exp(-xGC) with xGC = Defense_Rating x (1 + attempts per goal x conversion), the formula of
                 build_simulation_features.py with an average opponent (whose NPG against this team is Defense_Rating)
 The page recomputes goals /90 = npg + share x team_att90 x conversion, so share edits need nothing from the server.
 

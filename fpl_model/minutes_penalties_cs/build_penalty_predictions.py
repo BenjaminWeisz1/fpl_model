@@ -1,24 +1,31 @@
-"""
-Computes predicted penalty attempts, goals, and points per player per
-gameweek: team-level predicted penalty attempts (from predicted non-penalty
-goals x the empirical 792/7734 attempts-per-NPG ratio) allocated across
-teammates via penalty_share.csv, then converted to points using a
-player-specific smoothed historical conversion rate. The -6 BPS penalty for
-missing is noted but not applied here --
-that's a bonus-points-facet concern, handled when we build that model.
+"""Predicted penalty attempts, goals and points per player per gameweek.
 
-Run locally (after predict_fixture_goals.py):
+A team's expected attempts in a fixture are its forecast non-penalty goals times league_rates.penalty_rates(); they
+are shared among its players by FPL Review's penalty shares (penalty_share.csv) and the time each is expected on the
+pitch, then turned into goals and points with each player's shrunk conversion rate. A missed penalty's BPS is charged
+in the bonus simulation, not here. Reads fixture_goal_predictions.csv, penalty_share.csv, minutes_probabilities.csv,
+penalty_log.csv and player_match_stats.csv; writes penalty_predictions.csv. Part-2 stage, after predict_fixture_goals.
+
+Never normalise a team's shares to sum to 1: they apply while the player is on the pitch (§183).
+
     python -m fpl_model.minutes_penalties_cs.build_penalty_predictions
 """
-
 import pandas as pd
 
 from fpl_model import paths
 from fpl_model.forecast_horizon import GAMEWEEKS  # noqa: E402  (the forecast window, set in one place)
 from fpl_model.league_rates import check_minutes_round, penalty_rates, recorded_clock_scale  # noqa: E402
 
-PEN_ATTEMPTS_PER_NPG, _ = penalty_rates()  # computed (§181)
+# FPL points for a goal by position, and the points a missed penalty costs.
 PTS_PER_GOAL = {"G": 10, "D": 6, "M": 5, "F": 4}
+MISSED_PENALTY_PTS = 2
+# A taker's conversion is shrunk toward PRIOR_CONVERSION with the weight of PRIOR_ATTEMPTS kicks, because a taker's own
+# few kicks say little: conversion barely persists between takers. 0.79 is typed in; league_rates.penalty_rates()
+# measures 0.81 on every league penalty, and switching to it is a model change, not a tidy-up.
+PRIOR_CONVERSION = 0.79
+PRIOR_ATTEMPTS = 10
+# penalty_log.csv holds every attempt from 2025/26; earlier seasons come from player_match_stats.csv's fbref columns.
+PENALTY_LOG_FIRST_SEASON = 2025
 
 FIXTURE_GOALS_FILE = paths.current_file("fixture_goal_predictions.csv", root=paths.CURRENT)
 PENALTY_SHARE_FILE = paths.current_file("penalty_share.csv", root=paths.CURRENT)
@@ -30,10 +37,20 @@ OUT_FILE = paths.current_file("penalty_predictions.csv", root=paths.CURRENT)
 
 
 def resolve_names(pen_share, players_current, name_col):
-    """Same resolution logic as build_minutes_probabilities.py -- tries
-    (raw name, team code) first, then falls back to (Web_Name, team code) directly
-    for files that are already in the disambiguated form. penalty_share.csv's Team
-    holds codes such as CHE, so the lookups key on Team_Short (§183)."""
+    """Return each penalty-share row's Web_Name, resolved as build_minutes_probabilities.py does.
+
+    Tries (raw name, team code) first, then (Web_Name, team code) for files already in the disambiguated form.
+    Raw names repeat across teams, so the team is always part of the key; penalty_share.csv's Team holds codes
+    such as CHE, so the lookups use Team_Short (§183).
+
+    Args:
+        pen_share: Penalty-share rows with a name column and Team.
+        players_current: players_current.csv.
+        name_col: The name column of pen_share.
+
+    Returns:
+        A Series of Web_Names, the original name where neither key matches.
+    """
     if "Raw_Web_Name" not in players_current.columns:
         print("WARNING: players_current.csv has no Raw_Web_Name column yet (run "
               "fetch_bootstrap.py at least once) -- falling back to matching on "
@@ -59,24 +76,35 @@ def resolve_names(pen_share, players_current, name_col):
 
 
 def on_pitch_share(minutes_probs, gw, scale):
-    """Web_Name -> the share of this gameweek's match the player is expected to be on the pitch.
+    """Return, by Web_Name, the share of the gameweek's match each player is expected to be on the pitch.
 
     FPL Review's shares apply while the player is on the pitch, so a team's shares sum above 1: a
-    second-choice taker counts for when the first choice has gone off. Share x this fraction sums
+    second-choice taker counts for when the first choice has gone off. Share times this fraction sums
     to about 1 per team (§183). xMins is on the recorded clock, as in build_simulation_features.py.
+
+    Args:
+        minutes_probs: minutes_probabilities.csv.
+        gw: The relative gameweek (1 = the coming one).
+        scale: league_rates.recorded_clock_scale() of this week's minutes.
+
+    Returns:
+        A dict of Web_Name to a fraction between 0 and 1.
     """
     fraction = (minutes_probs[f"xMins_GW{gw}"].fillna(0) * scale / 90).clip(upper=1)
     return dict(zip(minutes_probs["Player"], fraction))
 
 
 def build_conversion_rates(penalty_log, player_match_stats):
-    """Return smoothed historical penalty conversion rates by player.
+    """Return each player's penalty conversion, shrunk toward PRIOR_CONVERSION.
 
-    The penalty log is authoritative for 2025 onward: each row is one
-    attempt and Scored records whether it was converted. Earlier seasons use
-    the consolidated match stats' PK and PKatt columns.
+    Args:
+        penalty_log: penalty_log.csv, one row per attempt from PENALTY_LOG_FIRST_SEASON, Scored true or false.
+        player_match_stats: player_match_stats.csv, whose PK and PKatt cover the earlier seasons.
+
+    Returns:
+        A Series of conversion rates by Player.
     """
-    prior_stats = player_match_stats[pd.to_numeric(player_match_stats["Season"]) < 2025]
+    prior_stats = player_match_stats[pd.to_numeric(player_match_stats["Season"]) < PENALTY_LOG_FIRST_SEASON]
     prior = prior_stats.groupby("Player")[["PK", "PKatt"]].sum()
 
     recent = penalty_log.copy()
@@ -89,10 +117,12 @@ def build_conversion_rates(penalty_log, player_match_stats):
 
     totals = prior.rename(columns={"PK": "Penalties_Scored", "PKatt": "Penalties_Attempted"})
     totals = totals.add(recent_totals, fill_value=0)
-    return (7.9 + totals["Penalties_Scored"]) / (10 + totals["Penalties_Attempted"])
+    return ((PRIOR_CONVERSION * PRIOR_ATTEMPTS + totals["Penalties_Scored"])
+            / (PRIOR_ATTEMPTS + totals["Penalties_Attempted"]))
 
 
 def main():
+    attempts_per_goal, _ = penalty_rates()
     fixture_goals = pd.read_csv(FIXTURE_GOALS_FILE)
     pen_share = pd.read_csv(PENALTY_SHARE_FILE)
     players_current = pd.read_csv(PLAYERS_CURRENT_FILE, encoding="utf-8-sig")
@@ -104,26 +134,22 @@ def main():
                                var_name="Round", value_name="xMins_Raw")
     scale = recorded_clock_scale(clock)
 
-    # penalty_share.csv's own "Team" column is used for the (name, team)
-    # resolution -- resolve names to canonical Web_Name ONCE, up front, rather
-    # than inside the per-gameweek loop below
     pen_share = pen_share.copy()
     pen_share["Web_Name"] = resolve_names(pen_share, players_current, "Player")
 
-    # team predicted NPG per round, one row per (team, round)
     home_side = fixture_goals[["Round", "Home", "Home_Pred_NPG"]].rename(
         columns={"Home": "Team", "Home_Pred_NPG": "Team_Pred_NPG"})
     away_side = fixture_goals[["Round", "Away", "Away_Pred_NPG"]].rename(
         columns={"Away": "Team", "Away_Pred_NPG": "Team_Pred_NPG"})
     team_npg = pd.concat([home_side, away_side], ignore_index=True)
-    team_npg["Team_Pred_PenAttempts"] = team_npg["Team_Pred_NPG"] * PEN_ATTEMPTS_PER_NPG
+    team_npg["Team_Pred_PenAttempts"] = team_npg["Team_Pred_NPG"] * attempts_per_goal
 
     min_round = fixture_goals["Round"].min()
     check_minutes_round(min_round)
     round_to_gw = {min_round + i: gw for i, gw in enumerate(GAMEWEEKS)}
 
     out = players_current[["Player", "Web_Name", "Pos", "Team", "Price"]].copy()
-    out["PenaltyConversionRate"] = out["Player"].map(conversion_rates).fillna(0.79)
+    out["PenaltyConversionRate"] = out["Player"].map(conversion_rates).fillna(PRIOR_CONVERSION)
 
     for round_num, gw in round_to_gw.items():
         team_pen_this_round = team_npg[team_npg["Round"] == round_num].set_index("Team")["Team_Pred_PenAttempts"]
@@ -142,7 +168,7 @@ def main():
         pts_per_goal = merged["Pos"].map(PTS_PER_GOAL).fillna(0)
         merged["Player_PenPts"] = merged["Player_PenAttempts"] * (
             merged["PenaltyConversionRate"] * pts_per_goal
-            - (1 - merged["PenaltyConversionRate"]) * 2
+            - (1 - merged["PenaltyConversionRate"]) * MISSED_PENALTY_PTS
         )
 
         out[f"PenAttempts_GW{gw}"] = merged["Player_PenAttempts"].round(4)
