@@ -24,6 +24,7 @@ OPTIMIZER = DATA / "optimizer"      # transfer optimizer runs and plans
 CLOUD = DATA / "cloud"              # the cloud Solver's deploy record (tools/deploy_solver.py)
 SOLIO = DATA / "solio"
 FPLREVIEW = DATA / "fplreview"
+FPL_PRICES = RAW / "fpl_prices"     # hourly price and transfer copies (fpl_model/prices/log_prices.py), append-only
 
 CACHE = ROOT / "cache"              # regenerable model cache
 IMAGES = ROOT / "images"            # weekly charts, published in the README
