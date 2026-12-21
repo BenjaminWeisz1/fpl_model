@@ -233,14 +233,14 @@ class SyntheticTeamsTests(unittest.TestCase):
                     for v in ("H", "A")}
         strength[("BBB", "A")] = (1.7, 1.2)
         with mock.patch.object(e, "HORIZON", 3):
-            out = e.build_teams(frames, strength=strength)
+            out = e.build_teams(frames, strength=strength, rates=(0.25, 0.8))  # Goals x 1.2 with penalties.
         weeks = {t["team"]: t["weeks"] for t in out["fixtures"]}
         self.assertEqual(weeks["AAA"][0], [{"opp": "BBB", "venue": "H", "gf": 1.8, "ga": 1.1}])  # opponent's strength
         self.assertEqual(weeks["BBB"][0], [{"opp": "AAA", "venue": "A", "gf": 1.0, "ga": 1.6}])
         self.assertEqual([f["opp"] for f in weeks["AAA"][1]], ["CCC", "BBB"])                     # double, by MatchID
         self.assertEqual(weeks["AAA"][2], [])                                                    # blank
         self.assertEqual(weeks["CCC"][0], [])
-        self.assertEqual(out["ratings"][0], {"team": "AAA", "name": "Aaa FC", "overall": 0.5, "attack": 1.5, "defense": 1.0})
+        self.assertEqual(out["ratings"][0], {"team": "AAA", "name": "Aaa FC", "overall": 0.6, "attack": 1.8, "defense": 1.2})
         self.assertEqual(out["table"][0]["Predicted_Points"], 70.0)
 
 
@@ -277,13 +277,15 @@ class ProductionTeamsTests(unittest.TestCase):
                      for i, games in enumerate(t["weeks"]) for f in games)
         self.assertEqual(got, expected)
 
-    def test_ratings_and_table_copied(self):
+    def test_ratings_include_penalties_and_table_copied(self):
         teams = e.read("team_ratings_current.csv")
+        attempts_per_goal, conversion = e.penalty_rates()
+        with_penalties = 1 + attempts_per_goal * conversion
         out = {r["name"]: r for r in self.payload["ratings"]}
         for t in teams.itertuples():
-            self.assertAlmostEqual(out[t.Team]["overall"], t.Rating, places=4)
-            self.assertAlmostEqual(out[t.Team]["overall"], t.Attack_Rating - t.Defense_Rating, places=3)
-            self.assertAlmostEqual(out[t.Team]["defense"], t.Defense_Rating, places=4)
+            self.assertAlmostEqual(out[t.Team]["attack"], t.Attack_Rating * with_penalties, places=4)
+            self.assertAlmostEqual(out[t.Team]["defense"], t.Defense_Rating * with_penalties, places=4)
+            self.assertAlmostEqual(out[t.Team]["overall"], t.Rating * with_penalties, places=3)
         table = e.read("predicted_table.csv")
         self.assertEqual([r["name"] for r in self.payload["table"]], table["Team"].tolist())
         for r, t in zip(self.payload["table"], table.itertuples()):

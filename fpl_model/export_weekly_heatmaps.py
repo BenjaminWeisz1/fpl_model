@@ -11,6 +11,10 @@ orchestrator renders only what its own stages have just refreshed:
   --part 2  (run_pre_deadline.py)    player ratings + predicted points + next gameweek
   --part all (default, standalone)   everything
 
+Team ratings include penalties: each team's non-penalty attack and defence ratings times
+(1 + penalty attempts per goal x conversion) from league_rates.penalty_rates(), as the predicted scores and table use
+(user decision, 2026-12-21). The ratings themselves stay non-penalty.
+
 Player ratings are drawn in part 2 because their Goals include penalties, which need the week's penalty shares
 (penalty_share.csv, refreshed before part 2). Goals per 90 = NPG + share x team penalty attempts per 90 x conversion,
 taken from site_export.export_site_data.build_ratings, so the charts and the site's Player ratings page agree.
@@ -56,6 +60,7 @@ from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.patches import Rectangle
 
 from fpl_model.defcon_scaling import points_mu90, prob_at_minutes  # noqa: E402
+from fpl_model.league_rates import penalty_rates  # noqa: E402
 
 # Configuration
 _OUT_DIR = paths.IMAGES
@@ -518,7 +523,11 @@ def team_ratings_chart() -> None:
     # "Attack_Rating" / "Defense_Rating").
     df = df.rename(columns={"Attack_Rating": "Attack",
                             "Defense_Rating": "Defense"})
-    df["Overall"] = df["Attack"] - df["Defense"]
+    attempts_per_goal, conversion = penalty_rates()
+    with_penalties = 1 + attempts_per_goal * conversion
+    df[["Attack", "Defense"]] *= with_penalties
+    df["Rating"] = df["Attack"] - df["Defense"]
+    df["Overall"] = df["Rating"]
     df["_DefenseOrder"] = -df["Defense"]      # lower conceded = better = first
 
     # Same table three ways: by overall rating, by attack, by defense.
@@ -532,8 +541,10 @@ def team_ratings_chart() -> None:
             meta_cols=["Team"],
             invert_cols=("Defense",),             # lower is better defensively
             title=title,
-            subtitle=("Predicted goals and goals conceded vs average opponent. "
+            subtitle=("Predicted goals and goals conceded vs average opponent, penalties included. "
                       "Rating is attack minus defense."),
+            footnote=(f"Non-penalty team ratings x {with_penalties:.3f}: league penalty attempts per forecast goal "
+                      f"({attempts_per_goal:.3f}) x conversion ({conversion:.2f})."),
             filename=f"team_ratings/{fname}",
             precision=2, fig_height_per_row=0.48,
         )

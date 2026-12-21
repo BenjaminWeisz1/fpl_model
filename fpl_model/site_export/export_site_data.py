@@ -33,7 +33,9 @@ ratings.json (Player ratings page), one row per player, each value per 90 v an a
 The page recomputes goals /90 = npg + share x team_att90 x conversion, so share edits need nothing from the server.
 
 teams.json (Team ratings and Fixtures pages):
-    ratings   team_ratings_current.csv: overall = Rating (Attack - Defense), attack, defense (lower = better)
+    ratings   team_ratings_current.csv's non-penalty attack and defense (lower = better) times (1 + attempts per goal x
+              conversion), so goals include penalties as in the team ratings images; overall = attack - defense
+              (user decision, 2026-12-21)
     table     predicted_table.csv as it is
     fixtures  per team, one list per round of the window (empty = blank, two entries = double), the schedule of
               fixture_goal_predictions.csv: opponent code, venue, and the opposition's strength as the fixture-ticker
@@ -230,8 +232,8 @@ def opposition_strength(codes):
     return {(r.Opponent, r.Venue): (r.Goals_For, r.Goals_Against) for r in table.itertuples()}
 
 
-def build_teams(data_files=None, strength=None):
-    """The teams.json payload. Tests pass frames and an opposition_strength() lookup."""
+def build_teams(data_files=None, strength=None, rates=None):
+    """The teams.json payload. Tests pass frames, an opposition_strength() lookup and (attempts per NPG, conversion)."""
     frames = data_files or {}
     get = lambda name: frames[name] if name in frames else read(name)  # noqa: E731
     rounds = window_rounds(get("predicted_points.csv"))
@@ -256,8 +258,12 @@ def build_teams(data_files=None, strength=None):
         for team, opp, venue in ((f.Home, f.Away, "H"), (f.Away, f.Home, "A")):
             gf, ga = strength[(short[opp], venue)]
             weeks[short[team]][i].append({"opp": short[opp], "venue": venue, "gf": number(gf, 4), "ga": number(ga, 4)})
-    ratings = [{"team": short[r.Team], "name": r.Team, "overall": number(r.Rating, 4),
-                "attack": number(r.Attack_Rating, 4), "defense": number(r.Defense_Rating, 4)}
+    attempts_per_goal, conversion = rates or penalty_rates()
+    with_penalties = 1 + attempts_per_goal * conversion
+    ratings = [{"team": short[r.Team], "name": r.Team,
+                "overall": number((r.Attack_Rating - r.Defense_Rating) * with_penalties, 4),
+                "attack": number(r.Attack_Rating * with_penalties, 4),
+                "defense": number(r.Defense_Rating * with_penalties, 4)}
                for r in team_ratings.itertuples()]
     table_rows = [{"team": short[r["Team"]], "name": r["Team"], **{k: (number(v, 3) if k != "Team" else v)
                    for k, v in r.items() if k != "Team"}} for r in table.to_dict("records")]
