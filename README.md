@@ -100,13 +100,20 @@ week, also while a gameweek's last matches are still to be played: the matches a
 ones still to come stay in the predicted table, and the site drops each gameweek from its pages once its deadline
 passes.
 
-`python -u -X utf8 -m tools.deploy_solver` puts the Solver on Google Cloud Run with that week's projections: one
-service for the long solves (each solve is one streamed request, at most two containers at once) and one for the quick
-calls. `python -m fpl_model.site_export.build_public_site` then writes a static copy of the site to `data/site_public/`,
-with the Solver page calling those services (or without it, if the Solver isn't deployed); that folder is uploaded to
-Cloudflare Pages as the public site, <https://benjamins-fpl-model.pages.dev/>. `python run_site.py` reopens the local site
-without re-exporting. The Solver's Deep mode values the bench and vice-captain by each player's chance of not playing
-(adopted after it gave better plans for 27 of 28 sampled squads); Fast keeps fixed bench weights.
+Publishing, after part 3, in this order:
+
+```
+python -u -X utf8 -m tools.deploy_solver            # the Solver on Google Cloud Run, with this week's projections
+python -m fpl_model.site_export.build_public_site   # a static copy of the site in data/site_public/
+npx wrangler pages deploy data/site_public --project-name benjamins-fpl-model --branch main   # upload it
+```
+
+The Solver runs as two Cloud Run services: one for the long solves (each solve is one streamed request, at most two
+containers at once) and one for the quick calls. The static copy's Solver page calls them, or it leaves the Solver out
+if it isn't deployed. Nothing is public until the upload: that puts the copy on Cloudflare Pages as the public site,
+<https://benjamins-fpl-model.pages.dev/>. `python run_site.py` reopens the local site without re-exporting.
+The Solver's Deep mode values the bench and vice-captain by each player's chance of not playing (adopted after it
+gave better plans for 27 of 28 sampled squads); Fast keeps fixed bench weights.
 
 The exploratory charts (set pieces, keeper shot-stopping, finishing, home/away bias of teams and leading attackers) are not part of the weekly run; draw them on
 demand with `python run_eda.py` after part 2.
