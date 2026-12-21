@@ -141,7 +141,8 @@ def check_request(request):
     if not team:
         raise ValueError("Load a team first.")
     constraints = {"hold": request.get("hold", []), "avoid": request.get("avoid", []),
-                   "moves": request.get("moves", []), "chips": request.get("chips", {})}
+                   "moves": request.get("moves", []), "chips": request.get("chips", {}),
+                   "prices": bool(request.get("prices", False))}
     return mode, horizon, team, constraints
 
 

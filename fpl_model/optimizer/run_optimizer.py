@@ -24,6 +24,11 @@ minutes (availability.py, cover.py): Fast solves are repeated, each with cover t
 the XI, bench and captain settle (at most COVER_PASSES), then the chosen mode solves once with the last terms.
 cover.json in the plan folder holds those terms (replay_plans.py scores with them) and each week's summary.
 
+--prices (or "prices": true in the constraints file, as the website's checkbox sends) takes this week's moves to be
+made before tonight's price change: each first-week buy and sale gets a money credit in points from FPL's projected
+progress (fpl_model/prices/tonight.py, §319). price.json in the plan folder holds the credits; replay_plans.py scores
+with them.
+
 --full-pool skips upstream's EV-per-price filter (a robustness check); output goes to a full_pool/ subfolder.
 --constraints takes forced decisions, usually from optimizer_app.py: {"hold": [ids], "avoid": [ids],
 "moves": [{"gw": 11, "out": id or null, "in": id or null}], "chips": {"wc": gw or null, "fh": .., "bb": .., "tc": ..}}.
@@ -61,6 +66,7 @@ from fpl_model.optimizer import (  # noqa: E402
 )
 from fpl_model.optimizer import chips as chip_rules  # noqa: E402
 from fpl_model.optimizer.squad_rules import BENCH_WEIGHTS  # noqa: E402
+from fpl_model.prices import tonight  # noqa: E402
 
 BASE_URL = "https://fantasy.premierleague.com/api"
 LAST_GW = 38
@@ -71,7 +77,9 @@ NOT_IN_FPL_BV = 99.9
 INFEASIBLE_EXIT = 3
 COVER_PASSES = solve_modes.COVER_PASSES  # Fast solves at most before the final one; each takes about a minute
 COVER_OPTIONS = ("bench_weights_by_week", "vcap_weight_by_week", "lineup_bonus", "captain_bonus")
-NO_CONSTRAINTS = {"hold": [], "avoid": [], "moves": [], "chips": dict(chip_rules.NO_CHIPS)}
+PRICE_OPTIONS = ("transfer_in_bonus", "transfer_out_bonus")  # price_terms.patch
+PRICE_FILE = "price.json"
+NO_CONSTRAINTS = {"hold": [], "avoid": [], "moves": [], "chips": dict(chip_rules.NO_CHIPS), "prices": False}
 
 # Every setting the brief fixes; the rest stays at upstream's comprehensive_settings.json.
 OVERRIDES = {
@@ -266,6 +274,21 @@ def apply_constraints(options, constraints, gws, owned):
         options["iteration_target"] = [next((w for w in gws if w not in booked), gws[-1])]
 
 
+def apply_prices(options, constraints, fpl, team, gws, out_dir):
+    """With the price option on, set the first-week money credits and write price.json; otherwise remove it."""
+    target = out_dir / PRICE_FILE
+    if not constraints.get("prices"):
+        target.unlink(missing_ok=True)
+        return None
+    credits = tonight.move_credits(fpl, team, gws[0])
+    options["transfer_in_bonus"], options["transfer_out_bonus"] = credits["buy"], credits["sell"]
+    target.write_text(json.dumps(credits, indent=1), encoding="utf-8")
+    print(f"Price changes before {credits['deadline']}: 0.1M = {credits['value_per_tenth']:.2f} points; "
+          f"{len(credits['chances'])} players likely to change, {len(credits['buy'])} buy and "
+          f"{len(credits['sell'])} sale credits")
+    return credits
+
+
 PLAN_READY = "[plan-ready]"  # printed after each --partial folder is written (solver_jobs.py reads it)
 SHARED_FILES = ("projection.csv", "bootstrap_static.json", "team.json", "constraints.json")
 
@@ -289,6 +312,8 @@ def partial_writer(out_dir, run, expected):
         folder.mkdir(parents=True, exist_ok=True)
         for name in SHARED_FILES:
             shutil.copyfile(out_dir / name, folder / name)
+        if (out_dir / PRICE_FILE).exists():
+            shutil.copyfile(out_dir / PRICE_FILE, folder / PRICE_FILE)
         write_plans(folder, results, run, expected)
         print(f"{PLAN_READY} {len(results)} {folder}", flush=True)
     return on_solution
@@ -354,11 +379,13 @@ def main():
     parser.add_argument("--horizon", type=int, default=HORIZON)
     parser.add_argument("--out", type=Path)
     parser.add_argument("--partial", action="store_true")
+    parser.add_argument("--prices", action="store_true")
     args = parser.parse_args()
 
     fpl, fixtures, team, gws, projection = load_state(args.team, args.horizon)
     constraints = json.loads(args.constraints.read_text(encoding="utf-8")) if args.constraints else NO_CONSTRAINTS
     constraints = {**NO_CONSTRAINTS, **constraints}
+    constraints["prices"] = bool(constraints["prices"] or args.prices)
     validate_constraints(constraints, gws, projection, fpl, team)
     print(f"Chips: {chip_rules.describe(constraints['chips'])}")
 
@@ -381,6 +408,7 @@ def main():
     if args.full_pool:
         options["ev_per_price_cutoff"] = 0
     apply_constraints(options, constraints, gws, {p["element"] for p in team["picks"]})
+    apply_prices(options, constraints, fpl, team, gws, out_dir)
 
     # Upstream's lookups go through these two; feed them the snapshot just saved so the solve and the replay see one state.
     responses = {f"{BASE_URL}/bootstrap-static/": fpl, f"{BASE_URL}/fixtures/": fixtures}
@@ -390,7 +418,7 @@ def main():
     data = solver.prep_data(team, options)
     (out_dir / "constraints.json").write_text(json.dumps(constraints, indent=2), encoding="utf-8")
     run = {"mode": args.mode, "measured": solve_modes.MEASURED.get(args.mode), "pool_size": len(data["merged_data"]), "team_file": str(args.team), "team_data_saved_utc": team_saved_utc(args.team).isoformat(),
-           "settings": dict(options)}
+           "settings": {k: v for k, v in options.items() if k not in PRICE_OPTIONS}}
     if args.partial:
         shutil.rmtree(out_dir / "partial", ignore_errors=True)
         options["on_solution"] = partial_writer(out_dir, run, options.get("num_iterations", 1))
@@ -409,7 +437,7 @@ def main():
         print("No plan satisfies these constraints.")
         sys.exit(INFEASIBLE_EXIT)
 
-    settings = {k: v for k, v in options.items() if k not in COVER_OPTIONS}
+    settings = {k: v for k, v in options.items() if k not in (*COVER_OPTIONS, *PRICE_OPTIONS)}
     for row in write_plans(out_dir, results, {**run, "settings": settings}):
         print({k: v for k, v in row.items() if k != "plan"})
 

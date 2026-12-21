@@ -1,0 +1,23 @@
+diff --git a/fpl_model/optimizer/open_fpl_solver/dev/solver.py b/fpl_model/optimizer/open_fpl_solver/dev/solver.py
+index 4c61feb..37cc224 100644
+--- a/fpl_model/optimizer/open_fpl_solver/dev/solver.py
++++ b/fpl_model/optimizer/open_fpl_solver/dev/solver.py
+@@ -843,8 +843,18 @@ def solve_multi_period_fpl(data, options):
+         for w in gws
+     }
+ 
++    # Local patch (price_terms.patch, see PINNED.md): money credits, in points, for the first week's moves when they
++    # are made before tonight's price change (fpl_model/prices/tonight.py). With neither option set the objective is
++    # unchanged.
++    transfer_in_bonus = options.get("transfer_in_bonus") or {}
++    transfer_out_bonus = options.get("transfer_out_bonus") or {}
++    price_credit = sum_(transfer_in_bonus[p] * transfer_in[p, next_gw] for p in transfer_in_bonus if p in player_set) + sum_(
++        transfer_out_bonus[p] * transfer_out[p, next_gw] for p in transfer_out_bonus if p in player_set
++    )
++
+     gw_total = {
+         w: gw_xp[w] - hit_cost * penalized_transfers[w] + gw_ft_gain[w] - ft_penalty[w] + itb_value * in_the_bank[w] - cp_penalty.get(w, 0)
++        + (price_credit if w == next_gw else 0)
+         for w in gws
+     }
+ 

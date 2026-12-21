@@ -287,3 +287,4 @@ table.heat tr:hover td.name { background: #f0f2f6; }
   #f-table .name { min-width: 0; padding-right: 8px; }
   .teams-grid { gap: 16px; }
 }
+.s-check { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 13px; }

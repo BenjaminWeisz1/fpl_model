@@ -2,7 +2,8 @@
 
 Replays each plan_<n>.csv against the rules in optimizer_brief.md, recomputing squad legality, money (in integer
 tenths), free transfers, hits, raw points and the decayed objective from team_data.json and predicted_points.csv,
-and that any forced decisions in the folder's constraints.json were honoured. Any broken rule stops the script. The numbers in plans.md are this replay's, not the solver's.
+and that any forced decisions in the folder's constraints.json were honoured. With price.json (run_optimizer.py
+--prices, §319) the first week's buys and sales carry its money credits, as in the solver's objective. Any broken rule stops the script. The numbers in plans.md are this replay's, not the solver's.
 
 Chips (§226, rules in optimizer_brief.md) are replayed from the FPL rules, not from the solver's model: Wildcard (free,
 permanent moves), Free Hit (a separate legal squad within bank + selling value; the real squad returns the next week),
@@ -74,8 +75,12 @@ def load_inputs(folder, team_file=None, check_source=True):
     names = {pid: live[pid]["web_name"] for pid in projection["ID"]}
     cover_file = folder / "cover.json"  # written by run_optimizer.py when the mode uses cover (§294, §297)
     cover_terms = cover.from_json(json.loads(cover_file.read_text(encoding="utf-8"))["terms"]) if cover_file.exists() else None
+    price_file = folder / "price.json"  # written by run_optimizer.py with the price option (§319)
+    price = json.loads(price_file.read_text(encoding="utf-8")) if price_file.exists() else None
+    if price:
+        price = {**price, "buy": {int(p): c for p, c in price["buy"].items()}, "sell": {int(p): c for p, c in price["sell"].items()}}
     return {"gws": gws, "live": live, "club": club, "types": types, "team": team, "points": points, "names": names,
-            "cover": cover_terms}
+            "cover": cover_terms, "price": price}
 
 
 def opening_state(inputs):
@@ -204,12 +209,16 @@ def replay_plan(folder, n, inputs, chips=None):
         ft_credit = FT_VALUE * (after - fts)
         points, extras = score_week(gw, lineup, bench, captain, vice, inputs, triple=chip == "tc")
         raw = points - HIT_COST * hits
-        objective += weight(gw, first) * (raw + extras) + weight(gw + 1, first) * ft_credit
+        price_credit = 0.0
+        if inputs.get("price") and gw == first:  # moves made before tonight's price change (§319)
+            price_credit = (sum(inputs["price"]["buy"].get(p, 0) for p in bought)
+                            + sum(inputs["price"]["sell"].get(p, 0) for p in sold))
+        objective += weight(gw, first) * (raw + extras + price_credit) + weight(gw + 1, first) * ft_credit
         weeks.append(
             {"gw": gw, "chip": chip, "fts": fts, "transfers": len(bought), "hits": hits, "bank_before": bank_before, "bank": bank,
              "in": bought, "out": sold, "squad": sorted(held), "playing": playing, "lineup": lineup, "bench": bench,
              "captain": captain, "vice": vice, "raw": raw, "decayed": weight(gw, first) * raw, "extras": extras,
-             "ft_credit": ft_credit}
+             "ft_credit": ft_credit, "price_credit": price_credit}
         )
         fts = after
     return {"weeks": weeks, "objective": objective, "ft_end": fts}
@@ -282,7 +291,9 @@ def render_plan(n, plan, base, inputs):
         f"## Plan {n}", "",
         f"Objective **{plan['objective']:.2f}** ({plan['objective'] - base['objective']:+.2f} vs no transfers). "
         f"Raw {raw:.2f}, decayed {decayed:.2f}, bench and vice tie-breakers {extras:+.2f}, "
-        f"FT credit {credit:+.2f} (not points scored).", "",
+        f"FT credit {credit:+.2f} (not points scored)."
+        + (f" Price credit {sum(w['price_credit'] for w in plan['weeks']):+.2f} for moves made before tonight's price "
+           f"change (0.1M = {inputs['price']['value_per_tenth']:.2f} points)." if inputs.get("price") else ""), "",
         "| GW | Chip | FT | Moves | Hits | Bank | Raw xP after hits | Decayed |", "|---|---|---|---|---|---|---|---|",
     ]
     for w in plan["weeks"]:
@@ -325,6 +336,10 @@ def site_plan(plan, base, inputs, run, constraints):
     return {"mode": run.get("mode", "deep"), "measured": run.get("measured"), "gws": gws,
             "proven": unproven is None, "gap": unproven["gap"] if unproven else None,
             "objective": round(plan["objective"], 2), "baseline_objective": round(base["objective"], 2),
+            "price": ({"credit": round(sum(w["price_credit"] for w in plan["weeks"]), 2),
+                       "value_per_tenth": inputs["price"]["value_per_tenth"], "deadline": inputs["price"]["deadline"],
+                       "chances": {str(p): c for p, c in inputs["price"]["chances"].items() if int(p) in ids}}
+                      if inputs.get("price") else None),
             "opening": {"bank": bank / 10, "fts": fts, "squad": sorted(held)},
             "constraints": {k: constraints[k] for k in ("hold", "avoid", "moves")}, "chips": constraints["chips"],
             "weeks": weeks, "players": players}

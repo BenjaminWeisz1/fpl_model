@@ -192,7 +192,7 @@
     if (moves.some((m) => !m.out && !m.in)) { notice("s-run-msg", "Each planned move needs a transfer out or a transfer in."); return; }
     const chips = Object.fromEntries(state.chips.map((c) => [c.key, $(`s-chip-${c.key}`).value ? Number($(`s-chip-${c.key}`).value) : null]));
     const body = { team: loaded.team, horizon: Number($("s-horizon").value), mode, chips,
-                   hold, avoid, moves: moves.map((m) => ({ ...m })) };
+                   hold, avoid, moves: moves.map((m) => ({ ...m })), prices: $("s-prices").checked };
     if (API) { runStream(body); return; }
     const result = await post("/api/solver/solve", body);
     if (!result.ok) { notice("s-run-msg", result.message); return; }
@@ -361,6 +361,9 @@
       ["Against no transfers", signed(gain), `the squad you have, best XI each week`],
       ["Transfers", String(bought), (hits ? `${hits} hit${hits === 1 ? "" : "s"} (−${hits * 4})` : "no hits") +
         (wildcard ? `, plus a Wildcard in GW${wildcard.gw}` : "")],
+      ...(plan.price ? [["Price changes", `${signed(plan.price.credit)} pts`,
+        `this week's moves before ${new Date(plan.price.deadline).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}; ` +
+        `0.1M = ${plan.price.value_per_tenth.toFixed(2)} pts`]] : []),
     ].map(([k, v, sub]) => `<div class="s-stat"><div class="label">${k}</div><div class="s-stat-v${k.startsWith("Against") ? (gain >= 0 ? " up" : " down") : ""}">${v}</div>` +
       `<div class="label">${esc(sub)}</div></div>`).join("");
 

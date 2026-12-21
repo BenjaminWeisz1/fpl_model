@@ -5,7 +5,8 @@ Commit: ec65f5e2b2be34441cb4b2a9efafea1ec0fe3b79 (2026-09-15)
 highspy 1.15.1 and fuzzywuzzy 0.18.0, as in upstream's `uv.lock` at that commit.
 
 `open_fpl_solver/` holds the files we use, unchanged, except `dev/solver.py`, which differs by `gw14_ft.patch`
-(below), `ft_tight_m.patch`, `fh_budget.patch`, `plan_callback.patch` and `cover_terms.patch` (sections at the end):
+(below), `ft_tight_m.patch`, `fh_budget.patch`, `plan_callback.patch`, `cover_terms.patch` and `price_terms.patch`
+(sections at the end):
 
 - `fts` and `fts_state` extend one week past the horizon with the same clamping rule, and the gain into that week is
   credited at that week's decay weight, so a transfer saved in the last GW has value (`optimizer_brief.md`).
@@ -49,3 +50,11 @@ Applied on top of the four above. Four options, all unset by default (then the o
 ({gw: weight}), `lineup_bonus` and `captain_bonus` ({gw: {player: points}}, added for a player in the lineup or as
 captain). `run_optimizer.py` fills them from `cover.py` in the modes OPTIMIZER_COVER names (Deep by default since §297) and saves them in `cover.json`, which
 `replay_plans.py` scores with, so the exact replay check still holds.
+
+## Sixth local patch: `price_terms.patch` (§319, 2026-12-21)
+
+Applied on top of the five above. Two options, both unset by default (then the objective is exactly the one before):
+`transfer_in_bonus` and `transfer_out_bonus` ({player: points}), added to the first gameweek's total for a player
+bought or sold that week. `run_optimizer.py --prices` (or `"prices": true` in the constraints, the Solver page's
+checkbox) fills them from `fpl_model/prices/tonight.py`: the money a move made before tonight's price change gains or
+loses, in points. They are saved in `price.json`, which `replay_plans.py` scores with, so the exact replay check holds.
