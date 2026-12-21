@@ -238,7 +238,9 @@ function projectionsPage(data, deadlines) {
       shown.forEach((i, j) => {
         const v = r.values[j];
         if (v === null || p.fixtures[i] === 0) { html += `<td class="blank" title="No fixture">–</td>`; return; }
-        const dgw = p.fixtures[i] > 1 ? `<sup class="dgw">×${p.fixtures[i]}</sup>` : "";
+        // Expected fixtures: 2 for a double, 1.06 with a possible match at 6%. Only whole matches are marked (×2 for
+        // 2 or 2.06); a possible match shows in the tooltip only.
+        const dgw = p.fixtures[i] >= 2 ? `<sup class="dgw">×${Math.floor(p.fixtures[i])}</sup>` : "";
         const top = best.length && v === best[j] ? ' class="best"' : "";
         html += `<td${top} title="${esc(p.opponents[i].join(", "))}" style="background:${Heatmap.colour(v, weekScale)}">${fmt.week(v)}${dgw}</td>`;
       });
@@ -425,14 +427,16 @@ function teamsPage(data) {
 }
 
 // ── Fixtures (fixture ticker) ────────────────────────────────────────────────
-// Each cell's value: Overall = gf − ga, Attack = gf, Defense = ga (lower is better); doubles summed.
+// Each cell's value: Overall = gf + clean-sheet chance, Attack = gf, Defense = clean-sheet chance (exp(−ga), as the
+// points model). None is ever negative, so a double always adds: in FPL two matches beat one, whatever the opponents.
+const csChance = (f) => Math.exp(-f.ga);
 const FIXTURE_MODES = {
-  overall: { label: "Overall", value: (f) => f.gf - f.ga, lowerBetter: false,
-             note: "Opposition strength, as the fixture-ticker images: the goal difference an average team would expect v that opponent at that venue." },
+  overall: { label: "Overall", value: (f) => f.gf + csChance(f), lowerBetter: false,
+             note: "As the fixture-ticker images: the goals an average team would score v that opponent at that venue, plus its chance of a clean sheet. A double gameweek counts both matches." },
   attack: { label: "Attack", value: (f) => f.gf, lowerBetter: false,
-            note: "Opposition defence: the goals an average team would score v that opponent at that venue (fixtures for attackers)." },
-  defense: { label: "Defense", value: (f) => f.ga, lowerBetter: true,
-             note: "Opposition attack: the goals an average team would concede v that opponent at that venue, lower is easier (fixtures for defenders and keepers)." },
+            note: "Opposition defence: the goals an average team would score v that opponent at that venue (fixtures for attackers). A double gameweek counts both matches." },
+  defense: { label: "Defense", value: csChance, lowerBetter: false,
+             note: "Opposition attack: an average team's chance of a clean sheet v that opponent at that venue (fixtures for defenders and keepers). A double gameweek counts both chances." },
 };
 
 function fixturesPage(data, deadlines) {
@@ -451,7 +455,8 @@ function fixturesPage(data, deadlines) {
     const m = FIXTURE_MODES[modeSelect.value];
     const shown = weeks.shown().map((r) => rounds.indexOf(Number(r)));
     const rows = data.fixtures.map((t) => {
-      const values = shown.map((i) => t.weeks[i].length ? t.weeks[i].reduce((a, f) => a + m.value(f), 0) : null);
+      // A match FPL Review isn't sure is played that gameweek counts at its chance p.
+      const values = shown.map((i) => t.weeks[i].length ? t.weeks[i].reduce((a, f) => a + (f.p ?? 1) * m.value(f), 0) : null);
       return { t, values, total: values.reduce((a, v) => a + (v ?? 0), 0) };
     });
     rows.sort((a, b) => m.lowerBetter ? a.total - b.total : b.total - a.total);
@@ -467,8 +472,17 @@ function fixturesPage(data, deadlines) {
       shown.forEach((i, j) => {
         const games = r.t.weeks[i];
         if (!games.length) { html += `<td class="fx blank" title="Blank gameweek">–</td>`; return; }
+        const chance = (f) => f.p === undefined ? "" : `, ${Math.round(100 * f.p)}% to be played this gameweek`;
+        const tip = games.map((f) => `${f.opp} (${f.venue}), average team: ${f.gf.toFixed(2)} goals for, ${f.ga.toFixed(2)} against, clean sheet ${Math.round(100 * csChance(f))}%${chance(f)}`).join("\n");
+        if (games.some((f) => f.p !== undefined)) {
+          // Split: each match in its own colour, an unconfirmed one with its chance under it.
+          const parts = games.map((f) => `<span class="part" style="background:${Heatmap.colour(m.value(f), weekScale)}">` +
+            `<span class="opp">${f.opp.toLowerCase()} (${f.venue})</span>` +
+            (f.p === undefined ? "" : `<span class="chance">${Math.round(100 * f.p)}%</span>`) + `</span>`).join("");
+          html += `<td class="fx split" title="${esc(tip)}"><span class="parts">${parts}</span></td>`;
+          return;
+        }
         const label = games.map((f) => `<span class="opp">${f.opp.toLowerCase()} (${f.venue})</span>`).join("");
-        const tip = games.map((f) => `${f.opp} (${f.venue}), average team: ${f.gf.toFixed(2)} for, ${f.ga.toFixed(2)} against`).join("\n");
         const dgw = games.length > 1 ? `<sup class="dgw">×${games.length}</sup>` : "";
         html += `<td class="fx" title="${esc(tip)}" style="background:${Heatmap.colour(r.values[j], weekScale)}">${label}${dgw}</td>`;
       });

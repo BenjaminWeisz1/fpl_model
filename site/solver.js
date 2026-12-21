@@ -485,7 +485,7 @@
         }
         const v = p.points[i];
         const blank = f && f.count === 0;
-        const dgw = f && f.count > 1 ? `<sup class="dgw">×${f.count}</sup>` : "";
+        const dgw = f && f.count >= 2 ? `<sup class="dgw">×${Math.floor(f.count)}</sup>` : "";
         const mark = id === w.captain ? (w.chip === "tc" ? "TC" : "C") : id === w.vice ? "V" : "";
         const tip = f ? (f.opponents.join(", ") || "No fixture") : "";
         const starting = w.lineup.includes(id);

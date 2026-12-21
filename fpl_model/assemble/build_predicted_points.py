@@ -15,6 +15,11 @@ each component's points. It feeds the FPL Review comparison (scripts/fplreview/)
 no model stage reads it. It is written before predicted_points.csv, so the snapshot's freshness
 check sees it as an input of the same run.
 
+Every fixture of fixture_slate.csv is forecast as if played, possible doubles included. A gameweek's points, and
+each component, are the sum over its fixtures of Likelihood x the fixture's value, so a scheduled match counts in
+full and an unconfirmed one at FPL Review's chance of it being played (user decision, 2026-12-21; §318).
+predicted_components.csv keeps each fixture unweighted, with MatchID and Likelihood.
+
 Run locally (after every individual facet script has been run):
     python -m fpl_model.assemble.build_predicted_points
 """
@@ -39,9 +44,8 @@ from fpl_model.keeper_saves import (
     save_fixture_reference,
 )
 
-MINUTES_PROBS_FILE = paths.current_file("minutes_probabilities.csv", root=paths.CURRENT)
 SIM_FEATURES_FILE = paths.current_file("simulation_features.csv", root=paths.CURRENT)
-PENALTY_FILE = paths.current_file("penalty_predictions.csv", root=paths.CURRENT)
+PENALTY_FILE = paths.current_file("penalty_predictions_fixtures.csv", root=paths.CURRENT)
 BONUS_FILE = paths.current_file("bonus_predictions.csv", root=paths.CURRENT)
 PLAYERS_CURRENT_FILE = paths.current_file("players_current.csv", root=paths.CURRENT)
 TEAM_RATINGS_HISTORY_FILE = paths.current_file("team_ratings_history.csv", root=paths.CURRENT)
@@ -96,7 +100,6 @@ def expected_goalkeeper_goals_conceded_points(expected_goals, expected_minutes):
 
 
 def main():
-    minutes_probs = pd.read_csv(MINUTES_PROBS_FILE, encoding="utf-8-sig")
     sim_features = pd.read_csv(SIM_FEATURES_FILE, encoding="utf-8-sig")
     penalties = pd.read_csv(PENALTY_FILE, encoding="utf-8-sig")
     bonus = pd.read_csv(BONUS_FILE, encoding="utf-8-sig")
@@ -119,16 +122,14 @@ def main():
         sim_features["Threshold"],
     )
 
+    fixture_key = ["Player", "GW", "MatchID"]
+    sim_features = sim_features.merge(penalties[fixture_key + ["PenPts", "PenGoals"]], on=fixture_key, how="left",
+                                      validate="many_to_one")
     for pen_col in ("PenPts", "PenGoals"):
-        sim_features = sim_features.merge(
-            penalties.melt(id_vars=["Player"], value_vars=[f"{pen_col}_GW{gw}" for gw in GAMEWEEKS],
-                            var_name="_gw_col", value_name=pen_col).assign(
-                GW=lambda d: d["_gw_col"].str.extract(r"GW(\d+)").astype(int))[["Player", "GW", pen_col]],
-            on=["Player", "GW"], how="left")
         sim_features[pen_col] = sim_features[pen_col].fillna(0)
 
     sim_features = sim_features.merge(
-        bonus[["Player", "GW", "Expected_Bonus"]], on=["Player", "GW"], how="left")
+        bonus[fixture_key + ["Expected_Bonus"]], on=fixture_key, how="left", validate="many_to_one")
     sim_features["Expected_Bonus"] = sim_features["Expected_Bonus"].fillna(0)
 
     pts_per_goal = sim_features["Pos"].map(PTS_PER_GOAL)
@@ -158,16 +159,9 @@ def main():
     )
     gc_pts += gk_gc_pts * is_gk
 
-    # AppPts pulled from minutes_probabilities.csv directly for consistency
-    # with what was already built, rather than recomputed (P1+P60 would give
-    # the same number, but this avoids any drift)
-    app_pts_lookup = minutes_probs.set_index("Player")
-    def get_apppts(row):
-        col = f"AppPts_GW{row['GW']}"
-        if row["Web_Name"] in app_pts_lookup.index and col in app_pts_lookup.columns:
-            return app_pts_lookup.loc[row["Web_Name"], col]
-        return 0.0
-    app_pts = sim_features.apply(get_apppts, axis=1)
+    # The fixture's appearance points, from the minutes lookup (minutes_probabilities_fixtures.csv via
+    # simulation_features.csv), rather than recomputed as P1 + P60.
+    app_pts = sim_features["AppPts"].fillna(0.0)
 
     # Fixture save rate (CHANGELOG §162, fpl_model/keeper_saves.py)
     history = pd.read_csv(TEAM_RATINGS_HISTORY_FILE, encoding="utf-8-sig", low_memory=False)
@@ -196,10 +190,13 @@ def main():
     pending = unplayed_before(paths.CURRENT, current_season(), int(sim_features["Round"].min()))
     if pending:
         print(f"Card bans: club match counts include matches still to play before the window: {pending}")
-    fixtures = sim_features[["Team", "GW", "Round"]].drop_duplicates().sort_values(["Team", "Round", "GW"])
-    fixtures["_club_match"] = (fixtures.groupby("Team").cumcount() + 1 + fixtures["Team"].map(club_played).fillna(0)
+    # A fixture counts at its likelihood, so a possible match moves the later ones' numbers by that much (§318).
+    fixtures = (sim_features[["Team", "GW", "Round", "MatchID", "Likelihood"]].drop_duplicates()
+                .sort_values(["Team", "Round", "GW", "Likelihood", "MatchID"], ascending=[True, True, True, False, True]))
+    fixtures["_club_match"] = (fixtures.groupby("Team")["Likelihood"].cumsum() + fixtures["Team"].map(club_played).fillna(0)
                                + fixtures["Team"].map(pending).fillna(0))
-    club_match = sim_features[["Team", "GW", "Round"]].merge(fixtures, on=["Team", "GW", "Round"], how="left")["_club_match"]
+    club_match = sim_features[["Team", "GW", "Round", "MatchID"]].merge(
+        fixtures, on=["Team", "GW", "Round", "MatchID"], how="left")["_club_match"]
     share = None
     if "cameo_minutes" in rates.attrs and ROLE_MIX == "forecast":
         raw = sim_features["xMins_Raw"] if "xMins_Raw" in sim_features else sim_features["xMins"]
@@ -227,9 +224,14 @@ def main():
         "AppPts", "GoalPts", "AssistPts", "DefconPts", "CSPts", "GoalsConcededPts",
         "SavesPts", "PenPts", "BonusPts", "CardPts", "TotalPts",
     ]
-    out = sim_features.pivot_table(
-        index=["Web_Name", "Pos", "Team", "Price"], columns="GW", values=component_cols, aggfunc="first"
+    # A gameweek is the likelihood-weighted sum of its fixtures.
+    weighted = sim_features[["Web_Name", "Pos", "Team", "Price", "GW"]].join(
+        sim_features[component_cols].mul(sim_features["Likelihood"], axis=0))
+    out = weighted.pivot_table(
+        index=["Web_Name", "Pos", "Team", "Price"], columns="GW", values=component_cols,
+        aggfunc=lambda values: values.sum(min_count=1)
     )
+    out = out.round({col: (2 if col[0] == "TotalPts" else 3) for col in out.columns})
     out.columns = [f"{col}_GW{gw}" for col, gw in out.columns]
     out = out.reset_index().rename(columns={"Web_Name": "Player"})
     total_cols = [f"TotalPts_GW{gw}" for gw in GAMEWEEKS if f"TotalPts_GW{gw}" in out.columns]
@@ -269,7 +271,8 @@ def main():
         CS_Prob=sim_features["CS_Prob_Team"] * sim_features["P60"],
     )
     component_out = components[
-        ["Web_Name", "Pos", "Team", "Price", "GW", "Round", "Opponent", "Venue", "xMins", "xMins_Raw", "P1", "P60",
+        ["Web_Name", "Pos", "Team", "Price", "GW", "Round", "MatchID", "Likelihood", "Opponent", "Venue", "xMins",
+         "xMins_Raw", "P1", "P60",
          "NP_Goals", "PenGoals", "Goals", "Assists", "Defcon_Prob", "CS_Prob", "CS_Prob_Team", "Expected_Goals_Conceded",
          *component_cols]
     ].rename(columns={"Web_Name": "Player"}).sort_values(["Round", "TotalPts"], ascending=[True, False])

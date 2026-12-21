@@ -2,9 +2,12 @@
 
 A team's expected attempts in a fixture are its forecast non-penalty goals times league_rates.penalty_rates(); they
 are shared among its players by FPL Review's penalty shares (penalty_share.csv) and the time each is expected on the
-pitch, then turned into goals and points with each player's shrunk conversion rate. A missed penalty's BPS is charged
-in the bonus simulation, not here. Reads fixture_goal_predictions.csv, penalty_share.csv, minutes_probabilities.csv,
-penalty_log.csv and player_match_stats.csv; writes penalty_predictions.csv. Part-2 stage, after predict_fixture_goals.
+pitch in that fixture, then turned into goals and points with each player's shrunk conversion rate. A missed
+penalty's BPS is charged in the bonus simulation, not here. Each fixture is forecast as if played;
+penalty_predictions_fixtures.csv keeps one row per player and fixture with its Likelihood, and penalty_predictions.csv
+the likelihood-weighted sums per gameweek (§318). Reads fixture_goal_predictions.csv, penalty_share.csv,
+minutes_probabilities.csv, minutes_probabilities_fixtures.csv, penalty_log.csv and player_match_stats.csv. Part-2
+stage, after predict_fixture_goals.
 
 Never normalise a team's shares to sum to 1: they apply while the player is on the pitch (§183).
 
@@ -33,7 +36,9 @@ PLAYERS_CURRENT_FILE = paths.current_file("players_current.csv", root=paths.CURR
 PENALTY_LOG_FILE = paths.current_file("penalty_log.csv", root=paths.CURRENT)
 PLAYER_MATCH_STATS_FILE = paths.current_file("player_match_stats.csv", root=paths.CURRENT)
 MINUTES_PROBS_FILE = paths.current_file("minutes_probabilities.csv", root=paths.CURRENT)
+MINUTES_FIXTURES_FILE = paths.current_file("minutes_probabilities_fixtures.csv", root=paths.CURRENT)
 OUT_FILE = paths.current_file("penalty_predictions.csv", root=paths.CURRENT)
+FIXTURES_OUT_FILE = paths.current_file("penalty_predictions_fixtures.csv", root=paths.CURRENT)
 
 
 def resolve_names(pen_share, players_current, name_col):
@@ -75,23 +80,21 @@ def resolve_names(pen_share, players_current, name_col):
     return pen_share.apply(lambda r: resolve_one(r[name_col], r["Team"]), axis=1)
 
 
-def on_pitch_share(minutes_probs, gw, scale):
-    """Return, by Web_Name, the share of the gameweek's match each player is expected to be on the pitch.
+def on_pitch_share(xmins, scale):
+    """Return the share of a match the player is expected to be on the pitch, from his xMins in it.
 
     FPL Review's shares apply while the player is on the pitch, so a team's shares sum above 1: a
     second-choice taker counts for when the first choice has gone off. Share times this fraction sums
     to about 1 per team (§183). xMins is on the recorded clock, as in build_simulation_features.py.
 
     Args:
-        minutes_probs: minutes_probabilities.csv.
-        gw: The relative gameweek (1 = the coming one).
+        xmins: FPL Review's xMins in the fixture.
         scale: league_rates.recorded_clock_scale() of this week's minutes.
 
     Returns:
-        A dict of Web_Name to a fraction between 0 and 1.
+        Fractions between 0 and 1.
     """
-    fraction = (minutes_probs[f"xMins_GW{gw}"].fillna(0) * scale / 90).clip(upper=1)
-    return dict(zip(minutes_probs["Player"], fraction))
+    return (xmins.fillna(0) * scale / 90).clip(upper=1)
 
 
 def build_conversion_rates(penalty_log, player_match_stats):
@@ -137,43 +140,50 @@ def main():
     pen_share = pen_share.copy()
     pen_share["Web_Name"] = resolve_names(pen_share, players_current, "Player")
 
-    home_side = fixture_goals[["Round", "Home", "Home_Pred_NPG"]].rename(
+    home_side = fixture_goals[["Round", "MatchID", "Home", "Home_Pred_NPG", "Likelihood"]].rename(
         columns={"Home": "Team", "Home_Pred_NPG": "Team_Pred_NPG"})
-    away_side = fixture_goals[["Round", "Away", "Away_Pred_NPG"]].rename(
+    away_side = fixture_goals[["Round", "MatchID", "Away", "Away_Pred_NPG", "Likelihood"]].rename(
         columns={"Away": "Team", "Away_Pred_NPG": "Team_Pred_NPG"})
     team_npg = pd.concat([home_side, away_side], ignore_index=True)
-    team_npg["Team_Pred_PenAttempts"] = team_npg["Team_Pred_NPG"] * attempts_per_goal
+    team_npg["Team_PenAttempts"] = team_npg["Team_Pred_NPG"] * attempts_per_goal
 
     min_round = fixture_goals["Round"].min()
     check_minutes_round(min_round)
     round_to_gw = {min_round + i: gw for i, gw in enumerate(GAMEWEEKS)}
+    team_npg["GW"] = team_npg["Round"].map(round_to_gw)
 
     out = players_current[["Player", "Web_Name", "Pos", "Team", "Price"]].copy()
     out["PenaltyConversionRate"] = out["Player"].map(conversion_rates).fillna(PRIOR_CONVERSION)
 
-    for round_num, gw in round_to_gw.items():
-        team_pen_this_round = team_npg[team_npg["Round"] == round_num].set_index("Team")["Team_Pred_PenAttempts"]
+    # One row per player and fixture of his team: the team's attempts in it, his share that gameweek, and the part
+    # of that match he is expected to be on the pitch.
+    shares = pen_share.melt(id_vars=["Web_Name"], value_vars=[f"GW{gw}" for gw in GAMEWEEKS],
+                            var_name="_gw", value_name="Share")
+    shares = shares.assign(GW=shares["_gw"].str[2:].astype(int), Share=shares["Share"].astype(float))
+    fixture_minutes = pd.read_csv(MINUTES_FIXTURES_FILE, encoding="utf-8-sig")[["Player", "MatchID", "Round", "xMins"]]
+    rows = out.merge(team_npg, on="Team", how="inner")
+    rows = rows.merge(shares[["Web_Name", "GW", "Share"]], on=["Web_Name", "GW"], how="left")
+    rows = rows.merge(fixture_minutes.rename(columns={"Player": "Web_Name"}), on=["Web_Name", "MatchID", "Round"],
+                      how="left", validate="many_to_one")
+    rows["PenAttempts"] = rows["Team_PenAttempts"] * rows["Share"].fillna(0) * on_pitch_share(rows["xMins"], scale)
+    rows["PenGoals"] = rows["PenAttempts"] * rows["PenaltyConversionRate"]
+    pts_per_goal = rows["Pos"].map(PTS_PER_GOAL).fillna(0)
+    rows["PenPts"] = rows["PenAttempts"] * (
+        rows["PenaltyConversionRate"] * pts_per_goal
+        - (1 - rows["PenaltyConversionRate"]) * MISSED_PENALTY_PTS
+    )
 
-        share_col = f"GW{gw}"
-        pen_share_gw = pen_share[["Web_Name", share_col]].copy()
-        pen_share_gw[share_col] = pen_share_gw[share_col].astype(float)
+    stats = ["PenAttempts", "PenGoals", "PenPts"]
+    weighted = rows[["Player", "GW"]].join(rows[stats].mul(rows["Likelihood"], axis=0))
+    weighted = weighted.groupby(["Player", "GW"])[stats].sum()
+    for gw in GAMEWEEKS:
+        keys = pd.MultiIndex.from_arrays([out["Player"], [gw] * len(out)])
+        for stat in stats:
+            out[f"{stat}_GW{gw}"] = weighted[stat].reindex(keys).fillna(0).to_numpy().round(4)
 
-        merged = out[["Web_Name", "Team", "Pos", "PenaltyConversionRate"]].merge(
-            pen_share_gw, on="Web_Name", how="left")
-        merged["Team_PenAttempts"] = merged["Team"].map(team_pen_this_round).fillna(0)
-        on_pitch = merged["Web_Name"].map(on_pitch_share(minutes_probs, gw, scale)).fillna(0)
-        merged["Player_PenAttempts"] = merged["Team_PenAttempts"] * merged[share_col].fillna(0) * on_pitch
-        merged["Player_PenGoals"] = merged["Player_PenAttempts"] * merged["PenaltyConversionRate"]
-
-        pts_per_goal = merged["Pos"].map(PTS_PER_GOAL).fillna(0)
-        merged["Player_PenPts"] = merged["Player_PenAttempts"] * (
-            merged["PenaltyConversionRate"] * pts_per_goal
-            - (1 - merged["PenaltyConversionRate"]) * MISSED_PENALTY_PTS
-        )
-
-        out[f"PenAttempts_GW{gw}"] = merged["Player_PenAttempts"].round(4)
-        out[f"PenGoals_GW{gw}"] = merged["Player_PenGoals"].round(4)
-        out[f"PenPts_GW{gw}"] = merged["Player_PenPts"].round(4)
+    by_fixture = rows[["Player", "Web_Name", "Pos", "Team", "GW", "Round", "MatchID", "Likelihood", *stats]]
+    by_fixture = by_fixture.assign(**{stat: by_fixture[stat].round(4) for stat in stats})
+    by_fixture.to_csv(FIXTURES_OUT_FILE, index=False, encoding="utf-8-sig")
 
     out.to_csv(OUT_FILE, index=False, encoding="utf-8-sig")
     print(f"Wrote {len(out)} players to {OUT_FILE}")

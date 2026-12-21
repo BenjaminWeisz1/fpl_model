@@ -9,6 +9,9 @@ it falls to 1 if FPL Review comes into line. Keepers, group D and the first two 
 news) are left as they are.
 
 A gameweek's chance of 0 minutes is the product over its fixtures (0 minutes in every one); a blank gameweek is 1.
+A fixture FPL Review isn't sure is played that gameweek counts at its likelihood L: the player misses it with chance
+1 - L x (1 - P0), so a possible match raises the chance of playing by L times his chance of playing in it (user
+decision 2026-12-21, §318).
 
 The historical rates live in lookups/zero_minute_rates.json, written by
     python -m fpl_model.optimizer.availability --refresh-history
@@ -145,7 +148,8 @@ def zero_minute_probabilities(gws, data=paths.CURRENT):
         factors[g] = float(rates[g] / mean) if rows.any() and mean > 0 else 1.0
     b["P0"] = b["P_Unused"]
     b.loc[scaled, "P0"] = (b.loc[scaled, "P_Unused"] * b.loc[scaled, "Group"].map(factors)).clip(upper=MAX_P0)
-    week = b.groupby(["ID", "Gameweek"])["P0"].prod()
+    b["P0_Weighted"] = 1 - b.get("Likelihood", 1.0) * (1 - b["P0"])
+    week = b.groupby(["ID", "Gameweek"])["P0_Weighted"].prod()
     p0 = {}
     ids = b["ID"].unique()
     for i in ids:

@@ -111,7 +111,9 @@ class ProductionTests(unittest.TestCase):
         self.assertEqual({(p["name"], p["team"]) for p in self.payload["players"]}, set(zip(ratings.Player, ratings.Team)))
 
     def test_weekly_values_equal_summed_components(self):
-        sums = self.components.groupby(["Player", "Team", "Round"])[list(e.SUMMED_STATS)].sum()
+        # Each fixture counts at its likelihood (§318).
+        weighted = self.components.assign(**{c: self.components[c] * self.components["Likelihood"] for c in e.SUMMED_STATS})
+        sums = weighted.groupby(["Player", "Team", "Round"])[list(e.SUMMED_STATS)].sum()
         for p in self.payload["players"]:
             for i, rnd in enumerate(self.rounds):
                 key = (p["name"], p["team"], rnd)
@@ -123,7 +125,7 @@ class ProductionTests(unittest.TestCase):
 
     def test_clean_sheet_is_p60_times_team_chance(self):
         """Projections' clean sheet % is the player's: P60 x the team's chance, summed over a double (user, 2026-11-10)."""
-        c = self.components.assign(_cs=self.components["P60"] * self.components["CS_Prob_Team"])
+        c = self.components.assign(_cs=self.components["P60"] * self.components["CS_Prob_Team"] * self.components["Likelihood"])
         sums = c.groupby(["Player", "Team", "Round"])["_cs"].sum()
         for p in self.payload["players"]:
             for i, rnd in enumerate(self.rounds):
@@ -177,7 +179,9 @@ class ProductionRatingsTests(unittest.TestCase):
         for key, p in self.players.items():
             weekly = [v or 0 for v in projections[key]["minutes"]]
             w = e.week_weights(len(weekly))
-            self.assertAlmostEqual(p["minutes"], sum(v * x for v, x in zip(weekly, w)) / sum(w), delta=0.06)
+            # minutes.csv rounds each gameweek's likelihood-weighted sum, the projections each fixture first, so a
+            # possible double's week can differ by up to half a minute (§318).
+            self.assertAlmostEqual(p["minutes"], sum(v * x for v, x in zip(weekly, w)) / sum(w), delta=0.5)
 
     def test_team_values_follow_team_ratings(self):
         attempts, conversion = e.penalty_rates()
@@ -253,8 +257,12 @@ class ProductionTeamsTests(unittest.TestCase):
         cls.short = dict(zip(pc["Team"], pc["Team_Short"]))
 
     def test_strength_is_an_average_team_v_the_opponent(self):
-        """gf/ga follow the fixture ticker's formula: an average team's goals v that opponent at that venue."""
+        """gf/ga follow the fixture ticker's formula: an average team's goals v that opponent at that venue, penalties
+        included."""
+        from fpl_model.league_rates import penalty_rates
         from fpl_model.team_ratings.predict_fixture_goals import HOME_ADVANTAGE, LEAGUE_MEAN_NPG
+        attempts_per_goal, conversion = penalty_rates()
+        with_penalties = 1 + attempts_per_goal * conversion
         ratings = e.read("team_ratings_current.csv")
         ratings["Code"] = ratings["Team"].map(self.short)
         attack, defence = ratings["Attack_Rating"].mean(), ratings["Defense_Rating"].mean()
@@ -264,8 +272,10 @@ class ProductionTeamsTests(unittest.TestCase):
                 for f in games:
                     opp = by_code.loc[f["opp"]]
                     own = HOME_ADVANTAGE if f["venue"] == "H" else 2 - HOME_ADVANTAGE
-                    self.assertAlmostEqual(f["gf"], attack * opp.Defense_Rating / LEAGUE_MEAN_NPG * own, places=3)
-                    self.assertAlmostEqual(f["ga"], opp.Attack_Rating * defence / LEAGUE_MEAN_NPG * (2 - own), places=3)
+                    self.assertAlmostEqual(f["gf"], attack * opp.Defense_Rating / LEAGUE_MEAN_NPG * own * with_penalties,
+                                           places=3)
+                    self.assertAlmostEqual(f["ga"], opp.Attack_Rating * defence / LEAGUE_MEAN_NPG * (2 - own) * with_penalties,
+                                           places=3)
 
     def test_schedule_matches_the_forecast(self):
         """Every team-fixture in the window, and only those, as in fixture_goal_predictions.csv."""

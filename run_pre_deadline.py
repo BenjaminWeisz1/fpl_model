@@ -49,6 +49,21 @@ STAGES = [
         "script": SCRIPTS / "fplreview" / "clean_fplreview_capture.py",
         "summary_files": ["minutes.csv", "penalty_share.csv", "fplreview_minutes_breakdown.csv"],
     },
+    # One row per fixture and gameweek with FPL Review's likelihood, possible doubles included (§318); every later
+    # stage forecasts these rows.
+    {
+        "label": "Fixture slate (fixtures with their likelihood)",
+        "script": SCRIPTS / "assemble" / "build_fixture_slate.py",
+        "summary_files": ["fixture_slate.csv"],
+    },
+    {
+        # Fixture tickers for the next 8 gameweeks -> images/fdr/fixture_ticker_{overall,attack,defense}.png (§148),
+        # overwritten each run: live FPL fixtures, each weighted by its likelihood in fixture_slate.csv, and possible
+        # doubles from it in split cells (moved from part 1, §318).
+        "label": "Fixture ticker (images/fdr)",
+        "script": SCRIPTS / "optimizer" / "fixture_ticker.py",
+        "summary_files": [],
+    },
     {
         "label": "Minutes probabilities",
         "script": SCRIPTS / "minutes_penalties_cs" / "build_minutes_probabilities.py",

@@ -41,7 +41,7 @@ def predicted_gi(sim: pd.DataFrame, pens: pd.DataFrame) -> pd.DataFrame:
                                                        if f"PenGoals_GW{g}" in pens.columns],
                          var_name="GW", value_name="Pen")
     pen_long["GW"] = pen_long["GW"].str.replace("PenGoals_GW", "").astype(int)
-    frac = s["xMins"] / 90
+    frac = s["xMins"] / 90 * s.get("Likelihood", 1.0)  # a fixture counts at its chance of being played (§318)
     s["GI"] = (s["NPG90_scaled"] + s["Ast90_scaled"]) * frac
     gi = s.groupby(["Player", "Web_Name", "Pos", "Team"], as_index=False)["GI"].sum()
     pen = pen_long.groupby("Player")["Pen"].sum()   # a double gameweek's penalties are in its one GW column

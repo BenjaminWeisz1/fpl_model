@@ -3,17 +3,35 @@
 The final stage of the pipeline: combines every facet into per-player,
 per-gameweek predicted FPL points for the forecast window (`fpl_model/forecast_horizon.py`, 10 gameweeks since GW11 of 2026/27).
 
+## Fixtures and their likelihood
+
+Every fixture is forecast on its own, as if it is played, and counts in its gameweek at its likelihood: FPL Review's
+chance that it is played that gameweek. A scheduled match usually has likelihood 1. A match FPL Review thinks may move
+into a gameweek (a possible double) is added there with its likelihood, 0.06 for example, and still counts in the
+gameweek FPL has it in at its own likelihood there. A gameweek's points, and each component of them, are the sum over
+its fixtures of likelihood × the fixture's value, clean sheets, appearance points and bonus included (user decision).
+A real double counts both matches in full.
+
+### build_fixture_slate.py
+
+Writes `data/current/forecasts/fixture_slate.csv`: one row per fixture and gameweek of the forecast window
+(MatchID, Round, Home, Away, Likelihood, Scheduled). Scheduled fixtures come from `fixtures.csv` with their likelihood
+from FPL Review's capture; unscheduled ones FPL Review lists are added with the season's MatchID for that pairing.
+Without a capture for the window every scheduled fixture counts 1. Every later stage of part 2 forecasts these rows.
+
 ## Scripts
 
 ### build_simulation_features.py
 
-Assembles the consolidated per-player-per-gameweek feature table
-`data/current/forecasts/simulation_features.csv`, joining:
+Assembles the consolidated per-player, per-fixture feature table
+`data/current/forecasts/simulation_features.csv` (one row per player and fixture of the slate, with its MatchID and
+Likelihood), joining:
 
-- appearance and 60+-minute probabilities (`minutes_probabilities.csv`),
+- appearance and 60+-minute probabilities per fixture (`minutes_probabilities_fixtures.csv`),
 - goal/assist ratings (`player_goal_assist_ratings.csv`),
-- fixture-level defcon probabilities (`predictions_defensive.csv`),
-- penalty predictions (`penalty_predictions.csv`),
+- fixture-level defcon probabilities (`predictions_defensive.csv`, and `predictions_defensive_later.csv` for a
+  possible match scheduled after the window),
+- penalty predictions per fixture (`penalty_predictions_fixtures.csv`),
 - clean-sheet probabilities (`fixture_goal_predictions.csv` via team
   ratings), and
 - the residual BPS baseline and position defaults
@@ -46,7 +64,8 @@ that component does not represent penalty saves.
 
 Output: `data/current/forecasts/predicted_points.csv` — one row per player with one
 column per upcoming gameweek (headers are the actual gameweek numbers) and
-a `Total` column, sorted by `Total` descending.
+a `Total` column, sorted by `Total` descending. Each gameweek is the likelihood-weighted sum of its fixtures;
+`predicted_components.csv` keeps each fixture unweighted, with its MatchID and Likelihood.
 
 The part-2 heatmap export includes a goalkeeper-specific leaderboard at
 `images/predicted_points/predicted_points_gk.png`.

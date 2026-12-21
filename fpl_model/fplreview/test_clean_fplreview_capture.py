@@ -16,15 +16,16 @@ TEAMS = [f"T{i:02d}" for i in range(1, 21)]
 FIRST = 16
 
 
-def fixture(xmins_full=0.9, ava=1.0, pk=0.0, opponent="T02"):
+def fixture(xmins_full=0.9, ava=1.0, pk=0.0, opponent="T02", likelihood=1):
     """A fixture whose breakdown reproduces its xMins: full 95 with xmins_full, else unused."""
     dist = {"full": {"per": xmins_full, "min": 95}, "suboff": {"per": 0.0, "min": 70},
             "subon": {"per": 0.0, "min": 25}, "unused": {"per": round(1 - xmins_full, 4), "min": 0}}
     return {"opponent": opponent, "isHome": True, "xMins": round(95 * xmins_full, 2), "ava": ava, "pk_share": pk,
-            "min_dist": dist}
+            "min_dist": dist, "likelihood": likelihood}
 
 
-def capture(captured="2026-12-15T08:00:00Z", first=FIRST, blank_for=None, double_for=None, break_sum=False):
+def capture(captured="2026-12-15T08:00:00Z", first=FIRST, blank_for=None, double_for=None, break_sum=False,
+            possible_for=None):
     players = [{"id": -1, "code": 0, "web_name": "Empty", "team_short": "UNK", "element_type": 1, "now_cost": 0,
                 "fixtures": {}}]
     pid = 0
@@ -36,7 +37,9 @@ def capture(captured="2026-12-15T08:00:00Z", first=FIRST, blank_for=None, double
                 if blank_for == pid and g == first + 1:
                     fx[str(g)] = []
                 elif double_for == pid and g == first:
-                    fx[str(g)] = [fixture(0.5, pk=0.6), fixture(0.7, pk=0.8)]
+                    fx[str(g)] = [fixture(0.5, pk=0.6), fixture(0.7, pk=0.8, opponent="T03")]
+                elif possible_for == pid and g == first:
+                    fx[str(g)] = [fixture(0.9), fixture(0.9, opponent="T04", likelihood=0.06)]
                 else:
                     fx[str(g)] = [fixture(0.9 if k < 11 else 0.1, ava=0.75 if k == 0 else 1.0, pk=0.95 if k == 1 else 0.0)]
             if break_sum and pid == 5:
@@ -86,6 +89,17 @@ class Clean(unittest.TestCase):
         self.assertEqual(len(breakdown), 600 * HORIZON)  # one blank (-1) and one double (+1)
         self.assertTrue(status["used_capture"])
         self.assertEqual(status["doubtful_fixtures"], 20 * HORIZON)
+
+    def test_possible_fixture_is_kept_and_weighted_by_its_likelihood(self):
+        self.write_capture(possible_for=5)  # P5 (team T01) has a 6% possible second match v T04.
+        status = self.run_clean()
+        minutes = self.read(c.MINUTES_FILE)
+        self.assertEqual(minutes.loc[minutes.ID == 5, f"{FIRST}_xMins"].item(), 91)  # 85.5 + 0.06 x 85.5 = 90.63
+        breakdown = self.read(c.BREAKDOWN_FILE)
+        both = breakdown[(breakdown.ID == 5) & (breakdown.Gameweek == FIRST)]
+        self.assertEqual(sorted(both.Likelihood), [0.06, 1.0])  # Each fixture unweighted, with its likelihood.
+        self.assertEqual(both.xMins.tolist(), [85.5, 85.5])
+        self.assertEqual(status["fixtures_below_certain"], [["T01", FIRST, "T04", True, 0.06]])
 
     def test_broken_breakdown_halts(self):
         self.write_capture(break_sum=True)

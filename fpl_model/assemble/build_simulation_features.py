@@ -5,6 +5,11 @@ fixture), defcon threshold probabilities (minutes-scaled), penalty
 predictions, and clean sheet probabilities -- ready for the bonus
 simulation to consume directly.
 
+One row per player and fixture of fixture_slate.csv, so each match of a double gameweek, and a possible double's
+extra match, gets its own opponent, minutes, clean sheet and defcon. Every row is forecast as if played; its
+Likelihood is applied when build_predicted_points sums a gameweek (§318). MatchID, Likelihood and AppPts (the
+fixture's appearance points) close each row.
+
 Run locally (after all the individual facet scripts):
     python -m fpl_model.assemble.build_simulation_features
 """
@@ -31,7 +36,9 @@ OPP_BETA_AST = config.get("GOAL_MODEL_OPP_BETA_AST")
 MINUTES_PROBS_FILE = paths.current_file("minutes_probabilities.csv", root=paths.CURRENT)
 GOAL_ASSIST_FILE = paths.current_file("player_goal_assist_ratings.csv", root=paths.CURRENT)
 DEFCON_FILE = paths.current_file("predictions_defensive.csv", root=paths.CURRENT)
-PENALTY_FILE = paths.current_file("penalty_predictions.csv", root=paths.CURRENT)
+DEFCON_LATER_FILE = paths.current_file("predictions_defensive_later.csv", root=paths.CURRENT)
+PENALTY_FILE = paths.current_file("penalty_predictions_fixtures.csv", root=paths.CURRENT)
+MINUTES_FIXTURES_FILE = paths.current_file("minutes_probabilities_fixtures.csv", root=paths.CURRENT)
 FIXTURE_GOALS_FILE = paths.current_file("fixture_goal_predictions.csv", root=paths.CURRENT)
 RESIDUAL_BPS_FILE = paths.current_file("residual_bps_baseline.csv", root=paths.CURRENT)
 RESIDUAL_DEFAULTS_FILE = paths.current_file("residual_bps_position_defaults.csv", root=paths.CURRENT)
@@ -92,6 +99,10 @@ def main():
     minutes_probs = pd.read_csv(MINUTES_PROBS_FILE, encoding="utf-8-sig")
     goal_assist = pd.read_csv(GOAL_ASSIST_FILE, encoding="utf-8-sig")
     defcon = pd.read_csv(DEFCON_FILE)
+    # A possible double's match may be scheduled after the window: its 90-minute forecast is in the later file (§318).
+    if DEFCON_LATER_FILE.exists():
+        later = pd.read_csv(DEFCON_LATER_FILE)
+        defcon = pd.concat([defcon, later[~later["MatchID"].isin(defcon["MatchID"])]], ignore_index=True)
     penalties = pd.read_csv(PENALTY_FILE, encoding="utf-8-sig")
     fixture_goals = pd.read_csv(FIXTURE_GOALS_FILE, encoding="utf-8-sig")
     residual = pd.read_csv(RESIDUAL_BPS_FILE, encoding="utf-8-sig")
@@ -135,10 +146,10 @@ def main():
                          f"rebuild {FPL_ONLY_ASSISTS_FILE.name}")
 
     # team predicted NPG per round (needed for opponent-defense scaling and CS)
-    home_side = fixture_goals[["MatchID", "Round", "Home", "Away", "Home_Pred_NPG", "Away_Pred_NPG"]].rename(
+    home_side = fixture_goals[["MatchID", "Round", "Home", "Away", "Home_Pred_NPG", "Away_Pred_NPG", "Likelihood"]].rename(
         columns={"Home": "Team", "Away": "Opponent", "Home_Pred_NPG": "Team_Pred_NPG", "Away_Pred_NPG": "Opp_Pred_NPG"})
     home_side["Venue"] = "Home"
-    away_side = fixture_goals[["MatchID", "Round", "Away", "Home", "Away_Pred_NPG", "Home_Pred_NPG"]].rename(
+    away_side = fixture_goals[["MatchID", "Round", "Away", "Home", "Away_Pred_NPG", "Home_Pred_NPG", "Likelihood"]].rename(
         columns={"Away": "Team", "Home": "Opponent", "Away_Pred_NPG": "Team_Pred_NPG", "Home_Pred_NPG": "Opp_Pred_NPG"})
     away_side["Venue"] = "Away"
     team_fixtures = pd.concat([home_side, away_side], ignore_index=True)
@@ -146,6 +157,11 @@ def main():
     min_round = fixture_goals["Round"].min()
     check_minutes_round(min_round)
     round_to_gw = {min_round + i: gw for i, gw in enumerate(GAMEWEEKS)}
+
+    # Minutes and penalty attempts per player and fixture, keyed (Web_Name or Player, MatchID, Round).
+    fixture_minutes = pd.read_csv(MINUTES_FIXTURES_FILE, encoding="utf-8-sig")
+    minutes_by_fixture = {(r.Player, r.MatchID, r.Round): (r.xMins, r.P60, r.AppPts) for r in fixture_minutes.itertuples()}
+    pen_by_fixture = {(r.Player, r.MatchID, r.Round): r.PenAttempts for r in penalties.itertuples()}
 
     all_rows = []
     clipped_defcon = []
@@ -156,81 +172,79 @@ def main():
         threshold = THRESHOLD[pos]
 
         mp_row = minutes_probs[minutes_probs["Player"] == prow["Web_Name"]]
-        pen_row = penalties[penalties["Player"] == player]
         defcon_row = defcon[(defcon["Player"] == player)] if "Player" in defcon.columns else pd.DataFrame()
 
         ga = ga_lookup.get(prow["Web_Name"], {"NPG/90": 0, "Assists/90": 0})
 
         for round_num, gw in round_to_gw.items():
-            fixture_row = team_fixtures[(team_fixtures["Round"] == round_num) & (team_fixtures["Team"] == team)]
-            if fixture_row.empty or mp_row.empty:
+            fixture_rows = team_fixtures[(team_fixtures["Round"] == round_num) & (team_fixtures["Team"] == team)]
+            if fixture_rows.empty or mp_row.empty:
                 continue
-            fixture_row = fixture_row.iloc[0]
-            venue_att = HOME_ADVANTAGE if fixture_row["Venue"] == "Home" else 2 - HOME_ADVANTAGE  # as the rating loop (§181)
+            for _, fixture_row in fixture_rows.iterrows():
+                match_id = fixture_row["MatchID"]
+                venue_att = HOME_ADVANTAGE if fixture_row["Venue"] == "Home" else 2 - HOME_ADVANTAGE  # as the rating loop (§181)
 
-            xmins = mp_row[f"xMins_GW{gw}"].values[0]
-            p60 = mp_row[f"P60_GW{gw}"].values[0]
-            apppts = mp_row[f"AppPts_GW{gw}"].values[0]
-            p1 = apppts - p60  # AppPts = P1 + P60 by construction
+                xmins, p60, apppts = minutes_by_fixture.get((prow["Web_Name"], match_id, round_num), (0.0, 0.0, 0.0))
+                p1 = apppts - p60  # AppPts = P1 + P60 by construction
 
-            # FIX: goal/assist scaling needs the opponent's DEFENSE_RATING (a static
-            # team-quality metric of how hard they are to score against) -- NOT
-            # Opp_Pred_NPG, which reflects the opponent's own ATTACKING output in
-            # this match and has nothing to do with scoring difficulty against them.
-            # (Opp_Pred_NPG remains correct for the clean-sheet calculation below,
-            # where we genuinely want "goals expected to be scored against us".)
-            opp_defense = defense_rating_lookup.get(fixture_row["Opponent"], avg_defense_rating)
-            short_frac = (min(max(p1 - p60, 0.0) * SHORT_MINUTES, xmins) / xmins) if xmins > 0 else 0.0
-            sub_uplift_npg = 1 + (SUB_SHORT_UPLIFT["npxG"] - 1) * short_frac
-            sub_uplift_ast = 1 + (SUB_SHORT_UPLIFT["xAG"] - 1) * short_frac
-            # (opponent defence / mean)^beta: the multiplier dampened as in the rating loop (§123)
-            scaled_npg90 = ga["NPG/90"] * (opp_defense / avg_defense_rating) ** OPP_BETA_NPG * venue_att * sub_uplift_npg
-            fpl_only_ast90 = fpl_only_lookup[player]
-            scaled_ast90 = (ga["Assists/90"] * (opp_defense / avg_defense_rating) ** OPP_BETA_AST * venue_att * sub_uplift_ast
-                            + fpl_only_ast90)
+                # FIX: goal/assist scaling needs the opponent's DEFENSE_RATING (a static
+                # team-quality metric of how hard they are to score against) -- NOT
+                # Opp_Pred_NPG, which reflects the opponent's own ATTACKING output in
+                # this match and has nothing to do with scoring difficulty against them.
+                # (Opp_Pred_NPG remains correct for the clean-sheet calculation below,
+                # where we genuinely want "goals expected to be scored against us".)
+                opp_defense = defense_rating_lookup.get(fixture_row["Opponent"], avg_defense_rating)
+                short_frac = (min(max(p1 - p60, 0.0) * SHORT_MINUTES, xmins) / xmins) if xmins > 0 else 0.0
+                sub_uplift_npg = 1 + (SUB_SHORT_UPLIFT["npxG"] - 1) * short_frac
+                sub_uplift_ast = 1 + (SUB_SHORT_UPLIFT["xAG"] - 1) * short_frac
+                # (opponent defence / mean)^beta: the multiplier dampened as in the rating loop (§123)
+                scaled_npg90 = ga["NPG/90"] * (opp_defense / avg_defense_rating) ** OPP_BETA_NPG * venue_att * sub_uplift_npg
+                fpl_only_ast90 = fpl_only_lookup[player]
+                scaled_ast90 = (ga["Assists/90"] * (opp_defense / avg_defense_rating) ** OPP_BETA_AST * venue_att * sub_uplift_ast
+                                + fpl_only_ast90)
 
-            pen_attempts = pen_row[f"PenAttempts_GW{gw}"].values[0] if not pen_row.empty else 0.0
+                pen_attempts = pen_by_fixture.get((player, match_id, round_num), 0.0)
 
-            # Clean sheet probability: needs TOTAL goals conceded (non-penalty +
-            # penalty), since our team-ratings model only predicts NPG. Opponent's
-            # expected penalty goals against this team uses the same empirical
-            # attempts-per-NPG ratio and 79% conversion rate used elsewhere.
-            opp_pen_goals_expected = fixture_row["Opp_Pred_NPG"] * PEN_ATTEMPTS_PER_NPG * PEN_CONVERSION
-            expected_goals_conceded = fixture_row["Opp_Pred_NPG"] + opp_pen_goals_expected
-            cs_prob_team = np.exp(-expected_goals_conceded)
+                # Clean sheet probability: needs TOTAL goals conceded (non-penalty +
+                # penalty), since our team-ratings model only predicts NPG. Opponent's
+                # expected penalty goals against this team uses the same empirical
+                # attempts-per-NPG ratio and 79% conversion rate used elsewhere.
+                opp_pen_goals_expected = fixture_row["Opp_Pred_NPG"] * PEN_ATTEMPTS_PER_NPG * PEN_CONVERSION
+                expected_goals_conceded = fixture_row["Opp_Pred_NPG"] + opp_pen_goals_expected
+                cs_prob_team = np.exp(-expected_goals_conceded)
 
-            # Defcon probability: join by (Player, MatchID) directly against
-            # predictions_defensive.csv's real schema. IMPORTANT: use
-            # Probability_at_90min (unscaled), not Probability (already
-            # minutes-scaled internally by predict.py to the point-estimate
-            # xMins) -- we need the unscaled rate to re-scale fresh for each
-            # simulation draw's own randomly-sampled minutes.
-            match_id = fixture_row["MatchID"]
-            defcon_prob_90 = 0.0
-            if not defcon_row.empty:
-                this_match = defcon_row[defcon_row["MatchID"] == match_id]
-                if not this_match.empty:
-                    defcon_prob_90 = this_match["Probability_at_90min"].values[0]
-            # A probability at or near 1 inverts to invert_mu's cap (60 actions), which once
-            # sent a defender's bonus forecast from 0.16 to 1.19 (CHANGELOG §97, §98).
-            if defcon_prob_90 > DEFCON_P90_MAX:
-                clipped_defcon.append((prow["Web_Name"], round_num, round(float(defcon_prob_90), 4)))
-                defcon_prob_90 = DEFCON_P90_MAX
-            mu90 = invert_mu(defcon_prob_90, threshold - 1)  # unscaled -- simulation scales by drawn minutes
+                # Defcon probability: join by (Player, MatchID) directly against
+                # predictions_defensive.csv's real schema. IMPORTANT: use
+                # Probability_at_90min (unscaled), not Probability (already
+                # minutes-scaled internally by predict.py to the point-estimate
+                # xMins) -- we need the unscaled rate to re-scale fresh for each
+                # simulation draw's own randomly-sampled minutes.
+                defcon_prob_90 = 0.0
+                if not defcon_row.empty:
+                    this_match = defcon_row[defcon_row["MatchID"] == match_id]
+                    if not this_match.empty:
+                        defcon_prob_90 = this_match["Probability_at_90min"].values[0]
+                # A probability at or near 1 inverts to invert_mu's cap (60 actions), which once
+                # sent a defender's bonus forecast from 0.16 to 1.19 (CHANGELOG §97, §98).
+                if defcon_prob_90 > DEFCON_P90_MAX:
+                    clipped_defcon.append((prow["Web_Name"], round_num, round(float(defcon_prob_90), 4)))
+                    defcon_prob_90 = DEFCON_P90_MAX
+                mu90 = invert_mu(defcon_prob_90, threshold - 1)  # unscaled -- simulation scales by drawn minutes
 
-            all_rows.append({
-                "Player": player, "Web_Name": prow["Web_Name"], "Pos": pos, "Team": team, "Price": prow["Price"],
-                "GW": gw, "Round": round_num,
-                "Opponent": fixture_row["Opponent"], "Venue": fixture_row["Venue"],
-                "xMins": xmins, "xMins_Raw": xmins, "P1": p1, "P60": p60,
-                "NPG90_scaled": scaled_npg90, "Ast90_scaled": scaled_ast90,
-                "PenAttempts": pen_attempts,
-                "FPLOnly_Ast90": fpl_only_ast90,
-                "Sub_Uplift_NPG": sub_uplift_npg, "Sub_Uplift_Ast": sub_uplift_ast,
-                "Threshold": threshold, "Defcon_Mu90": mu90,
-                "CS_Prob_Team": cs_prob_team, "Expected_Goals_Conceded": expected_goals_conceded,
-                "ResidualBPS_Mean": prow["ResidualBPS_Mean"], "ResidualBPS_Std": prow["ResidualBPS_Std"],
-            })
+                all_rows.append({
+                    "Player": player, "Web_Name": prow["Web_Name"], "Pos": pos, "Team": team, "Price": prow["Price"],
+                    "GW": gw, "Round": round_num,
+                    "Opponent": fixture_row["Opponent"], "Venue": fixture_row["Venue"],
+                    "xMins": xmins, "xMins_Raw": xmins, "P1": p1, "P60": p60,
+                    "NPG90_scaled": scaled_npg90, "Ast90_scaled": scaled_ast90,
+                    "PenAttempts": pen_attempts,
+                    "FPLOnly_Ast90": fpl_only_ast90,
+                    "Sub_Uplift_NPG": sub_uplift_npg, "Sub_Uplift_Ast": sub_uplift_ast,
+                    "Threshold": threshold, "Defcon_Mu90": mu90,
+                    "CS_Prob_Team": cs_prob_team, "Expected_Goals_Conceded": expected_goals_conceded,
+                    "ResidualBPS_Mean": prow["ResidualBPS_Mean"], "ResidualBPS_Std": prow["ResidualBPS_Std"],
+                    "MatchID": match_id, "Likelihood": fixture_row["Likelihood"], "AppPts": apppts,
+                })
 
     out = pd.DataFrame(all_rows)
     if clipped_defcon:
@@ -242,13 +256,15 @@ def main():
     rates = pd.read_csv(PASS_BAND_FILE, encoding="utf-8-sig") if PASS_BAND_FILE.exists() else pd.DataFrame()
     band_cols = ["PB_P0", "PB_P2", "PB_P4", "PB_P6"]
     if not rates.empty:
-        out = out.merge(rates[["Player", "Round"] + band_cols], on=["Player", "Round"], how="left")
+        out = out.merge(rates[["Player", "Round", "Opponent", "Venue"] + band_cols],
+                        on=["Player", "Round", "Opponent", "Venue"], how="left", validate="many_to_one")
         missing = out["PB_P0"].isna()
         if missing.any():
             raise ValueError(f"{int(missing.sum())} rows lack pass-band rates; rebuild pass_band_rates.csv")
     else:
         out = out.assign(PB_P0=1.0, PB_P2=0.0, PB_P4=0.0, PB_P6=0.0)
-    scale = recorded_clock_scale(out)
+    # The clock scale is taken on expected minutes, so a possible match counts at its likelihood.
+    scale = recorded_clock_scale(out.assign(xMins_Raw=out["xMins_Raw"] * out["Likelihood"]))
     out["xMins"] = out["xMins_Raw"] * scale
     print(f"xMins clock scale {scale:.4f} ({RECORDED_TEAM_MINUTES} recorded / typical team total on FPL Review's clock)")
     out.to_csv(OUT_FILE, index=False, encoding="utf-8-sig")

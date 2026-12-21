@@ -38,7 +38,8 @@ teams.json (Team ratings and Fixtures pages):
               (user decision, 2026-12-21)
     table     predicted_table.csv as it is
     fixtures  per team, one list per round of the window (empty = blank, two entries = double), the schedule of
-              fixture_goal_predictions.csv: opponent code, venue, and the opposition's strength as the fixture-ticker
+              fixture_goal_predictions.csv: opponent code, venue, p (FPL Review's chance the match is played that
+              gameweek, only when below 1), and the opposition's strength as the fixture-ticker
               images rate it (user, 2026-11-10): gf and ga = the goals an average team would score and concede v
               that opponent at that venue, from fixture_ticker.build_difficulty (no penalties, as the images)
 """
@@ -88,16 +89,28 @@ def window_rounds(points):
 
 
 def weekly_components(components, rounds):
-    """One row per (Player, Team, Round): summed stats, fixture count and opponents."""
+    """One row per (Player, Team, Round): stats summed with each fixture weighted by its likelihood, the expected
+    number of fixtures (2 for a double, 1.06 for a 6% possible double) and the opponents, an unconfirmed one with its
+    chance ("Man Utd (H), 6%"; §318)."""
     unknown = sorted(set(components["Round"]) - set(rounds))
     if unknown:
         raise ValueError(f"predicted_components.csv has rounds outside the window: {unknown}")
-    components = components.assign(_opp=components["Opponent"] + " (" + components["Venue"].str[0] + ")")
+    likelihood = components["Likelihood"] if "Likelihood" in components else pd.Series(1.0, index=components.index)
+    chance = [f", {round(100 * x)}%" if x < 1 else "" for x in likelihood]
+    components = components.assign(
+        _opp=components["Opponent"] + " (" + components["Venue"].str[0] + ")" + chance, _likelihood=likelihood,
+        **{stat: components[stat] * likelihood for stat in SUMMED_STATS})
+    components = components.sort_values("_likelihood", ascending=False, kind="stable")  # a possible match listed last
     grouped = components.groupby(["Player", "Team", "Round"], sort=False)
     weekly = grouped[list(SUMMED_STATS)].sum().rename(columns=SUMMED_STATS)
-    weekly["fixtures"] = grouped.size()
+    weekly["fixtures"] = grouped["_likelihood"].sum()
     weekly["opponents"] = grouped["_opp"].agg(list)
     return weekly
+
+
+def fixture_count(value):
+    """A gameweek's expected number of fixtures: a whole number as an int, else to two decimals."""
+    return int(round(value)) if abs(value - round(value)) < 1e-9 else round(float(value), 2)
 
 
 def weekly_shares(shares, players_current, rounds):
@@ -143,7 +156,7 @@ def build_projections(data_files=None):
         share = shares.get((p.Player, p.Team), [0.0] * len(rounds))
         for i, rnd in enumerate(rounds):
             week = weekly_dict.get((p.Player, p.Team, rnd))
-            row["fixtures"].append(int(week["fixtures"]) if week else 0)
+            row["fixtures"].append(fixture_count(week["fixtures"]) if week else 0)
             row["opponents"].append(week["opponents"] if week else [])
             for stat in SUMMED_STATS.values():
                 row[stat].append(number(week[stat], DECIMALS[stat]) if week else None)
@@ -224,7 +237,8 @@ def build_ratings(data_files=None, rates=None, conversion_rates=None):
 
 
 def opposition_strength(codes):
-    """(Opponent code, Venue) -> (goals for, goals against) of an average team: the fixture ticker's own table."""
+    """(Opponent code, Venue) -> (goals for, goals against) of an average team, penalties included: the fixture ticker's
+    own table. The page turns goals against into a clean-sheet chance, exp(-ga)."""
     from fpl_model.optimizer.fixture_ticker import (
         build_difficulty,  # heavy imports (sklearn, matplotlib): only when exporting teams
     )
@@ -253,11 +267,16 @@ def build_teams(data_files=None, strength=None, rates=None):
 
     strength = strength or opposition_strength({short[t] for t in team_ratings["Team"]})
     weeks = {short[t]: [[] for _ in rounds] for t in team_ratings["Team"]}
-    for f in fixtures.sort_values(["Round", "MatchID"]).itertuples():
+    order = fixtures.assign(_certain=-fixtures.get("Likelihood", 1.0))
+    for f in order.sort_values(["Round", "_certain", "MatchID"]).itertuples():
         i = rounds.index(int(f.Round))
+        chance = getattr(f, "Likelihood", 1.0)
         for team, opp, venue in ((f.Home, f.Away, "H"), (f.Away, f.Home, "A")):
             gf, ga = strength[(short[opp], venue)]
-            weeks[short[team]][i].append({"opp": short[opp], "venue": venue, "gf": number(gf, 4), "ga": number(ga, 4)})
+            entry = {"opp": short[opp], "venue": venue, "gf": number(gf, 4), "ga": number(ga, 4)}
+            if chance < 1:
+                entry["p"] = number(chance, 4)  # FPL Review's chance the match is played that gameweek (§318).
+            weeks[short[team]][i].append(entry)
     attempts_per_goal, conversion = rates or penalty_rates()
     with_penalties = 1 + attempts_per_goal * conversion
     ratings = [{"team": short[r.Team], "name": r.Team,

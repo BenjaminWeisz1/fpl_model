@@ -60,4 +60,12 @@ not-in-FPL players at price 99.9) and 15 "Empty" placeholders with negative IDs,
 | `pk_share` | penalty share while on the pitch (three decimals; written to two, as the page shows) |
 | `pts60`, `pts90`, `g90`, `a90`, `cs90`, `dc90`, `bon90`, `xP` | FPL Review's own projection; not used (a possible benchmark beside Solio) |
 
+Every fixture has a `likelihood`, FPL Review's chance it is played in that gameweek: 1 for most, below 1 for a match
+it thinks may move into the gameweek (GW17's capture: Man City v Man Utd at 0.06 and Fulham v Liverpool at 0.26 in
+GW25-26, and both at under 1 in GW30, where FPL has them). Every fixture is kept with its likelihood (§318, which
+replaced §317's scheduled-only filter): `minutes.csv` holds Σ likelihood × xMins per gameweek, the penalty share the
+likelihood-weighted mean, and the breakdown each fixture unweighted with a `Likelihood` column. Part 2's fixture slate
+(`fixture_slate.csv`) takes the likelihoods from the breakdown; each fixture is forecast as if played and counts at its
+likelihood in the gameweek's points. The cleaner prints each possible fixture.
+
 A minutes figure of 81 is never "81 minutes": Hincapie GW16 was 1% full, 4% off at 72', 42% on at 26', 54% unused.

@@ -654,10 +654,17 @@ def predicted_points_charts() -> None:
                         bold_max_cols=gw_cols if pos is None else None)
 
 
+def _fixture_labels(opponent: pd.Series, venue: pd.Series, likelihood: pd.Series) -> pd.Series:
+    """"HUL (H)" per fixture row, with ", 6%" for a match FPL Review isn't sure is played that gameweek (§318)."""
+    chance = [f", {round(100 * x)}%" if x < 1 else "" for x in likelihood]
+    return opponent.astype(str) + " (" + venue.map({"Home": "H", "Away": "A"}).fillna("") + chance + ")"
+
+
 def _next_gw_opponents(all_sim: pd.DataFrame, team_short: dict) -> pd.DataFrame:
-    """Next-gameweek fixture of every player in *all_sim*: Player (Web_Name), Team (short code), Opponent ("HUL (H)",
-    or "—" without a fixture). *all_sim* holds the next gameweek's simulation_features.csv rows."""
-    ctx = all_sim[["Web_Name", "Team", "Opponent", "Venue"]].copy()
+    """Next-gameweek fixtures of every player in *all_sim*: Player (Web_Name), Team (short code), Opponent ("HUL (H)",
+    "HUL (H) + MUN (A, 6%)" for a double, or "—" without a fixture). *all_sim* holds the next gameweek's
+    simulation_features.csv rows, one per fixture."""
+    ctx = all_sim[["Web_Name", "Team", "Opponent", "Venue", "Likelihood"]].copy()
     ctx["Opponent"] = ctx["Opponent"].map(team_short).fillna(ctx["Opponent"])
     venue_code = ctx["Venue"].map({"Home": "H", "Away": "A"})
     invalid_venue = ctx["Opponent"].notna() & venue_code.isna()
@@ -665,8 +672,9 @@ def _next_gw_opponents(all_sim: pd.DataFrame, team_short: dict) -> pd.DataFrame:
         values = sorted(ctx.loc[invalid_venue, "Venue"].astype(str).unique())
         raise ValueError(f"Unknown fixture venue value(s): {values}")
     ctx["Opponent"] = np.where(ctx["Opponent"].notna(),
-                               ctx["Opponent"].astype(str) + " (" + venue_code.fillna("") + ")", "—")
+                               _fixture_labels(ctx["Opponent"], ctx["Venue"], ctx["Likelihood"]), "—")
     ctx["Team"] = ctx["Team"].map(team_short).fillna(ctx["Team"])
+    ctx = ctx.groupby(["Web_Name", "Team"], sort=False, as_index=False)["Opponent"].agg(" + ".join)
     return ctx.rename(columns={"Web_Name": "Player"})[["Player", "Team", "Opponent"]]
 
 
@@ -825,24 +833,24 @@ def next_gameweek_charts() -> None:
         print(f"  WARNING: {_PENALTIES.name} has no {pen_col} column -- "
               f"penalty goals treated as zero")
         pen_lookup = {}
-    pen_goals = sim["Player"].map(pen_lookup).fillna(0.0)
-
+    # One row per fixture: each weighted by its likelihood, then summed per player (a double's two matches, or a
+    # possible match at its chance, §318). Penalty goals are already weighted per gameweek.
     minutes_frac = sim["xMins"] / 90.0
-    sim["Goals"] = sim["NPG90_scaled"] * minutes_frac + pen_goals
-    sim["Assists"] = sim["Ast90_scaled"] * minutes_frac
-    sim["G+A"] = sim["Goals"] + sim["Assists"]
+    weight = sim["Likelihood"]
+    sim["Goals"] = sim["NPG90_scaled"] * minutes_frac * weight
+    sim["Assists"] = sim["Ast90_scaled"] * minutes_frac * weight
     sim["Defcon"] = prob_at_minutes(points_mu90(sim["Defcon_Mu90"].fillna(0.0), sim["Pos"]),
-                                    sim["xMins"], sim["Threshold"])
+                                    sim["xMins"], sim["Threshold"]) * weight
+    sim["Opponent"] = _fixture_labels(sim["Opponent"].map(team_short).fillna(sim["Opponent"]), sim["Venue"], weight)
+    sim = sim.groupby(["Player", "Web_Name", "Pos", "Team"], sort=False, as_index=False).agg(
+        Goals=("Goals", "sum"), Assists=("Assists", "sum"), Defcon=("Defcon", "sum"), Opponent=("Opponent", " + ".join))
+    sim["Goals"] = sim["Goals"] + sim["Player"].map(pen_lookup).fillna(0.0)
+    sim["G+A"] = sim["Goals"] + sim["Assists"]
 
     # Display player names in the same convention as the other charts.
     sim["Player"] = sim["Web_Name"]
-    sim["Opponent"] = sim["Opponent"].map(team_short).fillna(sim["Opponent"])
 
     # 1. Goal involvement -- goals, assists and G+A (defcon dropped).
-    sim["Opponent"] = (
-        sim["Opponent"].astype(str) + " ("
-        + sim["Venue"].map({"Home": "H", "Away": "A"}).fillna("") + ")"
-    )
     _render_heatmap(
         sim, sort_col="G+A", display_cols=["Goals", "Assists", "G+A"],
         meta_cols=["Player", "Opponent"], title=f"GW{round_num} Goal Involvement",

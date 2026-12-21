@@ -151,6 +151,12 @@ def load(args):
     if args.rounds:
         keep = sorted(comp["Round"].unique())[:args.rounds]
         comp, sim = comp[comp["Round"].isin(keep)], sim[sim["Round"].isin(keep)]
+    # Each fixture counts at FPL Review's chance of it being played that gameweek (§318); older snapshots have none.
+    comp = comp.assign(Likelihood=comp.get("Likelihood", 1.0))
+    summed = ["xMins", "xMins_Raw", "Goals", "NP_Goals", "PenGoals", "Assists", "BonusPts", "TotalPts"]
+    comp[summed] = comp[summed].mul(comp["Likelihood"], axis=0)
+    if "Likelihood" in sim:
+        sim = sim.assign(xMins=sim["xMins"] * sim["Likelihood"])
     return comp, sim, ratings, solio, status, name
 
 
@@ -166,7 +172,7 @@ def our_rates(comp, sim):
     sim["_dc_x_mins"] = sim["DC_Mu90_Points"] * sim["xMins"]
     dc = sim.groupby(keys).agg(_dc=("_dc_x_mins", "sum"), _dcw=("xMins", "sum"))
     o = comp.groupby(keys + ["Pos", "Price"], as_index=False).agg(
-        Fixtures=("Opponent", "count"), xMins=("xMins", "sum"), xMins_Raw=("xMins_Raw", "sum"),
+        Fixtures=("Likelihood", "sum"), xMins=("xMins", "sum"), xMins_Raw=("xMins_Raw", "sum"),
         Goals=("Goals", "sum"), NP_Goals=("NP_Goals", "sum"), PenGoals=("PenGoals", "sum"), Assists=("Assists", "sum"),
         Bonus=("BonusPts", "sum"), Points=("TotalPts", "sum"))
     o = o.merge(dc, left_on=keys, right_index=True, how="left")
@@ -279,7 +285,7 @@ def teams(comp, ratings, solio, players):
 
     # Ours over the rounds: summed player non-penalty goals and assists per fixture, CS_Prob_Team per fixture.
     fixtures = comp.drop_duplicates(["Team", "Round", "Opponent", "Venue"])
-    n = fixtures.groupby("Team").size()
+    n = fixtures.groupby("Team")["Likelihood"].sum()
     t["Ours_Forecast_NPG"] = comp.groupby("Team")["NP_Goals"].sum() / n
     t["Ours_Forecast_Assists"] = comp.groupby("Team")["Assists"].sum() / n
     t["Ours_Forecast_CS"] = fixtures.groupby("Team")["CS_Prob_Team"].mean()

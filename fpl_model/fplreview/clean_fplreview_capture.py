@@ -13,13 +13,21 @@ Input (data/raw/fplreview/<season>/GW<nn>/fplreview_projections.json, never edit
         min_dist               full / suboff / subon / unused, each {per: probability, min: average minutes};
                                the four add up to 1 and reproduce xMins, and "unused" includes being unavailable
         pk_share               share of the team's penalties while he is on the pitch (sums above 1, §183)
+        likelihood             FPL Review's chance the fixture is played in that gameweek (below 1 for a match it
+                               thinks may be moved)
+
+Every fixture FPL Review lists is kept with its likelihood, including matches it thinks may move into a gameweek
+(possible doubles). Round figures are weighted by it: minutes.csv holds the sum of likelihood x xMins and
+penalty_share.csv the likelihood-weighted mean share. The breakdown keeps each fixture unweighted with its
+Likelihood, and build_fixture_slate.py turns it into the forecast's fixtures (user decision, 2026-12-21; §317, §318).
 
 Outputs:
     manual/minutes.csv                    Pos, ID, Name, BV, SV, Team, <gw>_xMins: as FPL Review's download, xMins
-                                          summed over a gameweek's fixtures and rounded half up to whole minutes
+                                          x likelihood summed over a gameweek's fixtures, rounded half up
     manual/penalty_share.csv              Player, Team, Price, GW1..GW<HORIZON>: as clean_penalty_share_paste.py,
                                           shares to two decimals (the page's percentages), 0 in a blank gameweek
-    sourced/fplreview_minutes_breakdown.csv   one row per player and fixture, full precision; no stage reads it yet
+    sourced/fplreview_minutes_breakdown.csv   one row per player and fixture, full precision, with Likelihood; read by
+                                          build_fixture_slate, build_minutes_probabilities and the Solver's cover
     sourced/fplreview_capture_status.json what was written from which capture
 
 SV is written equal to BV: the download's sell value differs only for the user's own players, and nothing reads it.
@@ -87,7 +95,19 @@ def round_half_up(x):
 
 
 def fixtures(player, gameweek):
+    """Return the player's fixtures in a gameweek, as FPL Review lists them."""
     return player.get("fixtures", {}).get(str(gameweek), [])
+
+
+def likelihood(fixture):
+    """Return FPL Review's chance the fixture is played in its gameweek (1 when the field is absent)."""
+    return float(fixture.get("likelihood", 1))
+
+
+def possible_fixtures(players, window):
+    """Return the fixtures listed with a likelihood below 1, as (team, gameweek, opponent, home, likelihood)."""
+    return sorted({(p["team_short"], g, e.get("opponent"), bool(e.get("isHome")), likelihood(e))
+                   for p in players for g in window for e in fixtures(p, g) if likelihood(e) < 1})
 
 
 def check_capture(players, window):
@@ -135,19 +155,23 @@ def build_minutes(players, window):
         price = round(p["now_cost"] / 10, 1)
         row = {"Pos": POSITIONS[p["element_type"]], "ID": p["id"], "Name": p["web_name"], "BV": price, "SV": price,
                "Team": p["team_short"]}
-        row.update({f"{g}_xMins": round_half_up(sum(e["xMins"] for e in fixtures(p, g))) for g in window})
+        row.update({f"{g}_xMins": round_half_up(sum(likelihood(e) * e["xMins"] for e in fixtures(p, g))) for g in window})
         rows.append(row)
     return pd.DataFrame(rows)
 
 
 def build_penalty_share(players, window):
-    """Relative labels GW1..GW<HORIZON> (GW1 = the coming gameweek), as clean_penalty_share_paste.py writes them."""
+    """Relative labels GW1..GW<HORIZON> (GW1 = the coming gameweek), as clean_penalty_share_paste.py writes them.
+
+    A gameweek's share is the likelihood-weighted mean over its fixtures, 0 in a blank gameweek.
+    """
     rows = []
     for p in sorted(players, key=lambda p: p["id"]):
         row = {"Player": p["web_name"], "Team": p["team_short"], "Price": round(p["now_cost"] / 10, 1)}
         for label, g in zip(GAMEWEEKS, window, strict=True):
-            shares = [e["pk_share"] for e in fixtures(p, g)]
-            row[f"GW{label}"] = round(sum(shares) / len(shares), 2) if shares else 0.0
+            listed = fixtures(p, g)
+            weight = sum(likelihood(e) for e in listed)
+            row[f"GW{label}"] = round(sum(likelihood(e) * e["pk_share"] for e in listed) / weight, 2) if weight else 0.0
         rows.append(row)
     return pd.DataFrame(rows)
 
@@ -161,6 +185,7 @@ def build_breakdown(players, window):
                 rows.append({
                     "ID": p["id"], "Name": p["web_name"], "Team": p["team_short"], "Pos": POSITIONS[p["element_type"]],
                     "Gameweek": g, "Fixture": slot, "Opponent": e.get("opponent"), "Home": bool(e.get("isHome")),
+                    "Likelihood": likelihood(e),
                     "xMins": e["xMins"], "Availability": e["ava"],
                     "P_Full": dist["full"]["per"], "Min_Full": dist["full"]["min"],
                     "P_SubOff": dist["suboff"]["per"], "Min_SubOff": dist["suboff"]["min"],
@@ -216,6 +241,10 @@ def run(first_gameweek, season, data=None, force=False):
     problems = check_capture(players, window)
     if problems:
         raise SystemExit("FPL Review capture failed its checks:\n  " + "\n  ".join(problems))
+    possible = possible_fixtures(players, window)
+    for team, g, opponent, home, chance in possible:
+        if home:
+            print(f"Possible fixture: {team} v {opponent} in GW{g}, likelihood {chance}.")
     minutes = build_minutes(players, window)
     if newer_hand_download(data, captured, minutes) and not force:
         raise SystemExit(f"minutes.csv was saved after the capture ({capture['captured_utc']}) and differs from it: "
@@ -228,6 +257,7 @@ def run(first_gameweek, season, data=None, force=False):
     status.update({"used_capture": True, "captured_utc": capture["captured_utc"], "players": len(players),
                    "gameweeks": window, "fixtures": len(breakdown), "doubtful_fixtures": int(fringe.sum()),
                    "unavailable_fixtures": int(breakdown["Availability"].eq(0).sum()),
+                   "fixtures_below_certain": [list(d) for d in possible if d[3]],
                    "written": [MINUTES_FILE, PENALTY_FILE, BREAKDOWN_FILE]})
     print(f"FPL Review capture of {capture['captured_utc']}: {len(players)} players, GW{window[0]}-GW{window[-1]}; "
           f"wrote {MINUTES_FILE}, {PENALTY_FILE}, {BREAKDOWN_FILE} ({len(breakdown)} fixtures, "

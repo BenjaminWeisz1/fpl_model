@@ -1,7 +1,7 @@
 """
 Per-player pass-band probabilities for each upcoming fixture (CHANGELOG §68).
 
-For every outfield and goalkeeper in players_current.csv and each round in
+For every outfield and goalkeeper in players_current.csv and each fixture in
 fixture_goal_predictions.csv: shrunk band distribution from the player's last 38
 Sofascore 60+ appearances (position prior when he has none), tilted by this
 season's opponent effect and the venue effect. When pass bands are inactive
@@ -44,7 +44,7 @@ def main():
     sides = pd.concat([
         fixtures[["Round", "Home", "Away"]].rename(columns={"Home": "Team", "Away": "Opponent"}).assign(Venue="Home"),
         fixtures[["Round", "Away", "Home"]].rename(columns={"Away": "Team", "Home": "Opponent"}).assign(Venue="Away"),
-    ]).drop_duplicates(["Round", "Team"])  # first fixture per round, as build_simulation_features
+    ]).drop_duplicates(["Round", "Team", "Opponent", "Venue"])  # Each fixture of a round, possible doubles too (§318).
 
     rows = []
     for p in players.itertuples():

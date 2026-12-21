@@ -12,6 +12,9 @@ ties for a bonus place occur (CHANGELOG §70).
 
 A team's goals conceded are built from the opposing players' simulated goals (CHANGELOG §145).
 
+Each fixture of fixture_goal_predictions.csv is simulated on its own players' rows (MatchID and Round), so the two
+matches of a double gameweek, and a possible double's extra match, each get their own bonus (§318).
+
 Keeper saves use the fixture multiplier of keeper_saves.py on the pooled rate, as points do
 (CHANGELOG §165). BONUS_SAVE_FIXTURE=0 restores one rate for every keeper.
 
@@ -255,7 +258,7 @@ def main():
             continue
         gw = gw_row["GW"].iloc[0]
 
-        match_players = features[(features["Round"] == round_num) &
+        match_players = features[(features["Round"] == round_num) & (features["MatchID"] == fx["MatchID"]) &
                                   (features["Team"].isin([home, away]))]
         if match_players.empty:
             continue
@@ -267,7 +270,7 @@ def main():
             results.append({
                 "Player": prow["Player"], "Web_Name": prow["Web_Name"], "Pos": prow["Pos"],
                 "Team": prow["Team"], "GW": gw, "Round": round_num,
-                "Expected_Bonus": round(bonus_avg[i], 4),
+                "Expected_Bonus": round(bonus_avg[i], 4), "MatchID": fx["MatchID"],
             })
 
         print(f"Round {round_num}: {home} vs {away} -- {len(match_players)} players simulated")

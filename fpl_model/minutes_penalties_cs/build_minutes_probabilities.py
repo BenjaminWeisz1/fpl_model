@@ -8,6 +8,12 @@ overshoot is small (rarely more than a few minutes) and concentrated where
 the P60 curve is already near-saturated, so clipping introduces negligible
 error versus extrapolating.
 
+Also writes minutes_probabilities_fixtures.csv: one row per player and fixture of fixture_slate.csv, with that
+fixture's xMins (FPL Review's per-fixture figure from the capture's breakdown, rounded half up as minutes.csv is;
+without a capture, the round's xMins shared equally among the team's fixtures), AppPts, P60 and Likelihood. The
+wide file's AppPts and P60 are then the likelihood-weighted sums over a round's fixtures, so a double gameweek gets
+appearance points for each match (§318); its xMins stay minutes.csv's.
+
 Run locally:
     python -m fpl_model.minutes_penalties_cs.build_minutes_probabilities
 """
@@ -26,6 +32,7 @@ from fpl_model import paths
 sys.stdout.reconfigure(errors="replace")
 sys.stderr.reconfigure(errors="replace")
 
+from fpl_model.assemble.build_fixture_slate import capture_for  # noqa: E402
 from fpl_model.forecast_horizon import GAMEWEEKS  # noqa: E402  (the forecast window, set in one place)
 from fpl_model.league_rates import current_season  # noqa: E402
 from fpl_model.player_availability import status_conflicts  # noqa: E402
@@ -38,6 +45,8 @@ LOOKUP_FILE = paths.current_file("mins_lookup_table.csv", root=paths.CURRENT)
 PLAYERS_CURRENT_FILE = paths.current_file("players_current.csv", root=paths.CURRENT)
 
 OUT_FILE = paths.current_file("minutes_probabilities.csv", root=paths.CURRENT)
+FIXTURES_OUT_FILE = paths.current_file("minutes_probabilities_fixtures.csv", root=paths.CURRENT)
+SLATE_FILE = paths.current_file("fixture_slate.csv", root=paths.CURRENT)
 DEFENSIVE_FILE = paths.current_file("predictions_defensive.csv", root=paths.CURRENT)
 FIXTURES_FILE = paths.current_file("fixtures.csv", root=paths.CURRENT)
 
@@ -117,6 +126,41 @@ def resolve_names(minutes, players_current):
     return resolved
 
 
+def fixture_minutes(minutes, slate, codes, rounds, breakdown=None):
+    """Return each player's xMins in each fixture of his team in the window.
+
+    Args:
+        minutes: minutes.csv with resolved names in NAME_COL, Team as a code, ID and <round>_xMins.
+        slate: fixture_slate.csv.
+        codes: Full team name to code.
+        rounds: The window's rounds.
+        breakdown: The capture's fplreview_minutes_breakdown.csv, or None without a capture.
+
+    Returns:
+        A frame of Player, Pos, Team, ID, Round, MatchID, Opponent, Home, Likelihood, xMins.
+    """
+    sides = pd.concat([
+        slate.assign(Team=slate["Home"].map(codes), Opponent=slate["Away"].map(codes), Home=True),
+        slate.assign(Team=slate["Away"].map(codes), Opponent=slate["Home"].map(codes), Home=False),
+    ])[["Round", "MatchID", "Team", "Opponent", "Home", "Likelihood"]]
+    rounds_long = minutes.melt(id_vars=[NAME_COL, "Pos", "Team", "ID"], value_vars=[f"{r}_xMins" for r in rounds],
+                               var_name="_col", value_name="_round_xMins")
+    rounds_long["Round"] = rounds_long["_col"].str.split("_").str[0].astype(int)
+    out = rounds_long.merge(sides, on=["Team", "Round"], how="inner")
+    if breakdown is None:
+        # FPL Review's download sums a double's matches: share the round's figure equally.
+        n = sides[sides["Round"].isin(rounds)].groupby(["Team", "Round"]).size().rename("_n")
+        out = out.join(n, on=["Team", "Round"])
+        out["xMins"] = out["_round_xMins"] / out["_n"]
+    else:
+        per_fixture = breakdown.rename(columns={"Gameweek": "Round", "xMins": "_fixture_xMins"})[
+            ["ID", "Round", "Opponent", "Home", "_fixture_xMins"]]
+        out = out.merge(per_fixture, on=["ID", "Round", "Opponent", "Home"], how="left", validate="many_to_one")
+        out["xMins"] = np.floor(out["_fixture_xMins"].fillna(0) + 0.5)  # rounded half up, as minutes.csv
+    return out.rename(columns={NAME_COL: "Player"})[
+        ["Player", "Pos", "Team", "ID", "Round", "MatchID", "Opponent", "Home", "Likelihood", "xMins"]]
+
+
 def main():
     minutes = pd.read_csv(MINUTES_FILE)
     lookup = pd.read_csv(LOOKUP_FILE).sort_values('xMins')
@@ -150,6 +194,17 @@ def main():
     col_to_gw = dict(zip(xmins_cols, GAMEWEEKS))
     print(f"Detected xMins columns: {xmins_cols} -> GW{GAMEWEEKS[0]}-GW{GAMEWEEKS[-1]}")
 
+    slate = pd.read_csv(SLATE_FILE, encoding="utf-8-sig")
+    rounds = [int(c.split("_")[0]) for c in xmins_cols]
+    codes = dict(zip(players_current["Team"], players_current["Team_Short"]))
+    per_fixture = fixture_minutes(minutes, slate, codes, rounds, capture_for(paths.CURRENT, rounds))
+    per_fixture["GW"] = per_fixture["Round"].map(dict(zip(rounds, GAMEWEEKS)))
+    per_fixture["AppPts"] = interpolate(per_fixture["xMins"], lookup_x, lookup_apppts).round(4)
+    per_fixture["P60"] = interpolate(per_fixture["xMins"], lookup_x, lookup_p60).round(4)
+    weighted = per_fixture.assign(AppPts=per_fixture["AppPts"] * per_fixture["Likelihood"],
+                                  P60=per_fixture["P60"] * per_fixture["Likelihood"])
+    weighted = weighted.groupby(["ID", "GW"])[["AppPts", "P60"]].sum()
+
     overshoot_summary = []
     for xmins_col, gw in col_to_gw.items():
         xmins = minutes[xmins_col]
@@ -158,16 +213,21 @@ def main():
         max_val = xmins.max()
         overshoot_summary.append((gw, n_over90, max_val))
 
+        # A player whose team has no fixture that round keeps the lookup at his round xMins (0), as before.
+        keys = pd.MultiIndex.from_arrays([minutes["ID"], [gw] * len(minutes)])
         out[f"xMins_GW{gw}"] = xmins
-        out[f"AppPts_GW{gw}"] = interpolate(xmins, lookup_x, lookup_apppts).round(4)
-        out[f"P60_GW{gw}"] = interpolate(xmins, lookup_x, lookup_p60).round(4)
+        out[f"AppPts_GW{gw}"] = (weighted["AppPts"].reindex(keys).to_numpy()).round(4)
+        out[f"AppPts_GW{gw}"] = out[f"AppPts_GW{gw}"].fillna(pd.Series(interpolate(xmins, lookup_x, lookup_apppts).round(4)))
+        out[f"P60_GW{gw}"] = (weighted["P60"].reindex(keys).to_numpy()).round(4)
+        out[f"P60_GW{gw}"] = out[f"P60_GW{gw}"].fillna(pd.Series(interpolate(xmins, lookup_x, lookup_p60).round(4)))
 
     print("Overshoot summary (rows with xMins > 90, clipped before lookup):")
     for gw, n, maxval in overshoot_summary:
         print(f"  GW{gw}: {n} rows, max value {maxval}")
 
     out.to_csv(OUT_FILE, index=False, encoding='utf-8-sig')
-    print(f"\nWrote {len(out)} players to {OUT_FILE}")
+    per_fixture.to_csv(FIXTURES_OUT_FILE, index=False, encoding="utf-8-sig")
+    print(f"\nWrote {len(out)} players to {OUT_FILE}, {len(per_fixture)} player-fixture rows to {FIXTURES_OUT_FILE.name}")
     print(out.head())
 
 

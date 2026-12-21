@@ -83,6 +83,9 @@ fixtures = pd.read_csv(paths.current_file("fixtures.csv", root=_DATA))
 # wastefully scoring the rest of the season's fixtures we don't use.
 
 _next_round = get_next_round(_DATA, CURRENT_SEASON)
+# The season's later fixtures are forecast too, at 90 minutes only, into predictions_defensive_later.csv: FPL Review
+# may move one into the window as a possible double, and part 2 then forecasts it there (§318).
+season_fixtures = fixtures[(fixtures["Season"] == CURRENT_SEASON) & (fixtures["Round"] >= _next_round)].reset_index(drop=True)
 fixtures = fixtures[(fixtures["Season"] == CURRENT_SEASON) & (fixtures["Round"] >= _next_round) & (fixtures["Round"] < _next_round + HORIZON)].reset_index(drop=True)
 print(f"Next round from match_results.csv: {_next_round}")
 print(f"Filtered fixtures to rounds {_next_round}-{_next_round + HORIZON - 1}: {len(fixtures)} fixtures")
@@ -1221,7 +1224,7 @@ def _predict_mid(frame):
 
 pred_rows = []
 fixture_teams = []
-for _, fixture in fixtures.iterrows():
+for _, fixture in season_fixtures.iterrows():
     fixture_teams.append((fixture["MatchID"], fixture["Home"], fixture["Away"], "Home"))
     fixture_teams.append((fixture["MatchID"], fixture["Away"], fixture["Home"], "Away"))
 
@@ -1329,6 +1332,11 @@ if fwd_mask.any():
 
 results = pred_df.drop(columns=["_model"]).copy()
 results["Probability_at_90min"] = results["Probability"].round(4)
+in_window = results["MatchID"].isin(fixtures["MatchID"])
+later = results[~in_window].drop(columns=["Probability"]).sort_values(["MatchID", "Team", "Player"])
+later.to_csv(paths.current_file("predictions_defensive_later.csv", root=_DATA), index=False)
+print(f"Later fixtures of the season: {later['MatchID'].nunique()} matches, {len(later)} rows, at 90 minutes")
+results = results[in_window].reset_index(drop=True)
 
 # Scale each player's probability to their ACTUAL expected minutes
 # The model above predicts P(reach threshold | 90 minutes). To use this for

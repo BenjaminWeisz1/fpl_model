@@ -88,9 +88,11 @@ def our_rounds(snap):
     if not sim["Team"].isin(comp["Team"]).all():
         teams = pd.read_csv(paths.current_file("players_current.csv"), encoding="utf-8-sig").drop_duplicates("Team").set_index("Team")["Team_Short"]
         sim["Team"] = sim["Team"].map(teams)
-    sim["DC"] = points_mu90(sim["Defcon_Mu90"], sim["Pos"]) * sim["xMins"] / 90
+    sim["DC"] = points_mu90(sim["Defcon_Mu90"], sim["Pos"]) * sim["xMins"] / 90 * sim.get("Likelihood", 1.0)
     dc = sim.groupby(["Player", "Team", "Round"], as_index=False)["DC"].sum()
     cols = ["xMins", "xMins_Raw", "Goals", "Assists", "BonusPts", "TotalPts"]
+    # A fixture counts at FPL Review's chance of it being played that gameweek (§318); older snapshots have none.
+    comp[cols] = comp[cols].mul(comp.get("Likelihood", 1.0), axis=0)
     o = comp.groupby(["Player", "Team", "Pos", "Round"], as_index=False)[cols].sum()
     o = o.merge(dc, on=["Player", "Team", "Round"], how="left").fillna({"DC": 0.0})
     cs = comp.drop_duplicates(["Team", "Round", "Opponent"]).groupby(["Team", "Round"], as_index=False)["CS_Prob_Team"].mean()

@@ -76,6 +76,11 @@ h2 { font-size: 16px; margin: 12px 0 2px; }
 .table-wrap.short { max-height: none; display: inline-block; max-width: 100%; }
 table.fixtures td.fx { text-align: center; min-width: 74px; font-size: 12px; }
 table.fixtures td.fx .opp { display: block; line-height: 1.25; }
+table.fixtures td.fx.split { padding: 0; }
+table.fixtures td.fx.split .parts { display: flex; min-height: 100%; }
+table.fixtures td.fx.split .part { flex: 1; padding: 4px 2px; }
+table.fixtures td.fx.split .part + .part { border-left: 1px solid #fff; }
+table.fixtures td.fx .chance { display: block; font-size: 9px; line-height: 1.1; }
 
 /* Compact tables: name column sized to its content, even stat columns, centred values */
 table.heat .name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
