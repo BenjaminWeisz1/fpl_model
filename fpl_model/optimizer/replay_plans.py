@@ -225,13 +225,17 @@ def replay_plan(folder, n, inputs, chips=None):
 
 
 def check_constraints(plan, constraints, inputs):
-    owned = set(opening_state(inputs)[0])
     weeks = plan["weeks"]
-    # On a Free Hit week the held player must be in the Free Hit squad ("playing"), as the solver's locked rule.
+    # The solver's rules (run_optimizer.apply_constraints, §322). A held player is in the squad that plays each week (on a
+    # Free Hit week the Free Hit squad); an avoided one is in neither that nor the real squad.
     for p in constraints["hold"]:
-        assert all(p in w["playing"] for w in weeks) if p in owned else p in weeks[-1]["playing"], f"Hold broken: {p}"
+        assert all(p in w["playing"] for w in weeks), f"Hold (every week) broken: {p}"
+    for p in constraints.get("hold_week", []):
+        assert p in weeks[0]["playing"], f"Hold (this week) broken: {p}"
     for p in constraints["avoid"]:
-        assert p not in weeks[-1]["playing"] if p in owned else not any(p in w["playing"] for w in weeks), f"Avoid broken: {p}"
+        assert not any(p in w["playing"] or p in w["squad"] for w in weeks), f"Avoid (every week) broken: {p}"
+    for p in constraints.get("avoid_week", []):
+        assert p not in weeks[0]["playing"] and p not in weeks[0]["squad"], f"Avoid (this week) broken: {p}"
     by_gw = {w["gw"]: w for w in weeks}
     for move in constraints["moves"]:
         week = by_gw[move["gw"]]
@@ -341,7 +345,7 @@ def site_plan(plan, base, inputs, run, constraints):
                        "chances": {str(p): c for p, c in inputs["price"]["chances"].items() if int(p) in ids}}
                       if inputs.get("price") else None),
             "opening": {"bank": bank / 10, "fts": fts, "squad": sorted(held)},
-            "constraints": {k: constraints[k] for k in ("hold", "avoid", "moves")}, "chips": constraints["chips"],
+            "constraints": {k: constraints.get(k, []) for k in ("hold", "avoid", "hold_week", "avoid_week", "moves")}, "chips": constraints["chips"],
             "weeks": weeks, "players": players}
 
 
@@ -362,7 +366,7 @@ def check_against_solver(plan, summary, inputs, chips, require_optimal=True):
 def read_constraints(folder):
     constraints_file = folder / "constraints.json"
     constraints = json.loads(constraints_file.read_text(encoding="utf-8")) if constraints_file.exists() else {}
-    return {"hold": [], "avoid": [], "moves": [], **constraints, "chips": chip_rules.normalise(constraints.get("chips"))}
+    return {"hold": [], "avoid": [], "hold_week": [], "avoid_week": [], "moves": [], **constraints, "chips": chip_rules.normalise(constraints.get("chips"))}
 
 
 def main():

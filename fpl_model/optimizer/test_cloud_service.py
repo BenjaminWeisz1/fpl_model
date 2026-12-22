@@ -195,3 +195,20 @@ def test_http_disconnect_kills_the_solver(server, monkeypatch, how):
     assert not folders[0].exists() or not (beating(folders[0] / "parent") or beating(folders[0] / "child"))
     if how == "half-close":
         sock.close()
+
+
+def test_log_line_keeps_the_old_prefix_and_adds_stats(capsys):
+    cloud_service.log_solve({"mode": "deep", "horizon": 6}, "done", time.monotonic(),
+                            {"steps_s": [80, 5], "status": "Optimal", "gap": 0.0, "pool": 120, "prices": False, "cover_passes": None})
+    line = capsys.readouterr().out.strip()
+    assert line.startswith("solve: deep, 6 weeks, done after 0 s; ")
+    assert "steps_s=80/5" in line and "status=Optimal" in line and "prices=False" in line and "cover_passes" not in line
+
+
+def test_solve_stats_reads_the_summary(tmp_path):
+    (tmp_path / "solver_summary.json").write_text(json.dumps(
+        {"plans": [{"solve_status": "Optimal", "mip_gap": 0.0}], "seconds": {"prepare": 9.5, "solve": 70.2},
+         "pool_size": 140, "cover_passes": 2, "prices": True}), encoding="utf-8")
+    assert cloud_service.solve_stats(tmp_path) == {"status": "Optimal", "gap": 0.0, "prepare_s": 9.5, "solve_s": 70.2,
+                                                   "pool": 140, "cover_passes": 2, "prices": True}
+    assert cloud_service.solve_stats(tmp_path / "missing") == {}

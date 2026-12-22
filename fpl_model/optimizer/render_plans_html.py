@@ -81,10 +81,10 @@ def _cell(week, inputs):
 def _constraints_line(constraints, inputs):
     names = inputs["names"]
     parts = []
-    if constraints["hold"]:
-        parts.append("Hold/target: " + ", ".join(names[p] for p in constraints["hold"]))
-    if constraints["avoid"]:
-        parts.append("Avoid/sell: " + ", ".join(names[p] for p in constraints["avoid"]))
+    for key, text in (("hold", "Hold/target every week"), ("hold_week", "Hold/target this week"),
+                      ("avoid", "Avoid/sell every week"), ("avoid_week", "Avoid/sell this week")):
+        if constraints.get(key):
+            parts.append(f"{text}: " + ", ".join(names[p] for p in constraints[key]))
     for m in constraints["moves"]:
         out, bought = (names[m[s]] if m[s] is not None else "any" for s in ("out", "in"))
         parts.append(f"GW{m['gw']}: {out} &raquo; {bought}")

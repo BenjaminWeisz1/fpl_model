@@ -52,8 +52,9 @@ DECISION_PREFIXES = ("transfer_in(", "tr_out_first(", "tr_out_reg(", "squad(", "
 # Measured on the six benchmark instances (SOLVER_SPEED_PLAN.md, CHANGELOG §227). Deep is the proven optimum; Fast is
 # an approximation whose loss against Deep is measured, never assumed, and shown with its plan.
 MODES = {
-    # one plan, proven best (gap 0); a plan still unproven at 1800 s is kept and marked so (§277)
-    "deep": {"options": {"gap": 0, "secs": 1800, "num_iterations": 1}},
+    # one plan, proven best (gap 0); a plan still unproven at 2400 s is kept and marked so (§277); raised from 1800 s
+    # because the slowest 10-week squad timed would reach 1800 s on Cloud Run (user decision, §320)
+    "deep": {"options": {"gap": 0, "secs": 2400, "num_iterations": 1}},
     # one plan; transfers only in the first 4 weeks, gap 0.05%, at most 60 s
     "fast": {"options": {"gap": 0.0005, "secs": 60, "num_iterations": 1}, "transfer_weeks": 4},
 }
@@ -61,12 +62,32 @@ PROGRESS = "[progress]"
 COVER_PASSES = 3  # run_optimizer.COVER_PASSES (that module imports this one)
 PREP_SECONDS = 180  # margin over the solver's own limits for fetching, building the model and the replay
 DEFAULT_MODE = "deep"  # Standard's plan was Deep's own solve; with one plan the default stays that solve (§282)
-# How long each mode takes, shown on the Solver page (Deep: 6-8 min on the benchmark, §227, about 35 min on the user's
-# squad, §277; Fast: 34-63 s, 0 to 1.15 points below Deep, its coming-gameweek moves differed on 1 of 6 instances).
+# How long each mode takes, shown on the Solver page (Deep on Cloud Run, §320: under 1 min at 2 weeks, 5-9 min at 6,
+# 15-40 min at 10; Fast: 34-63 s, 0 to 1.15 points below Deep, its coming-gameweek moves differed on 1 of 6 instances).
 MEASURED = {
-    "deep": "takes about 6 to 35 minutes",
+    "deep": "takes from about a minute (2 weeks) to 15-40 minutes (10 weeks)",
     "fast": "takes about a minute",
 }
+# Minutes a run takes on Cloud Run by horizon, (low, high), shown beside the Solve button. Deep: five drawn squads timed
+# on the PC at 2 threads, times 1.27 for Cloud Run (two 10-week cloud runs took 1.25x and 1.29x), the high end capped at
+# Deep's limit (research/optimizer/time_deep_by_horizon.py and time_deep_cloud.py, §320); logged user solves ran faster.
+# Fast: 6-66 s in the cloud's log. Unmeasured horizons take the low of the shorter neighbour and the high of the longer.
+RUN_MINUTES = {
+    "deep": {2: (0.3, 0.6), 4: (1.3, 3.3), 6: (4.9, 8.9), 8: (7.8, 14.3), 10: (14.4, 40.0)},
+    "fast": {1: (0.1, 1.1), 10: (0.1, 1.1)},
+}
+
+
+def run_minutes(mode, horizon):
+    """(low, high) minutes a run of this mode and horizon takes on Cloud Run, from RUN_MINUTES (§320)."""
+    table = RUN_MINUTES[mode]
+    if horizon in table:
+        return table[horizon]
+    shorter = [h for h in table if h < horizon]
+    longer = [h for h in table if h > horizon]
+    low = table[max(shorter)][0] if shorter else table[min(longer)][0]
+    high = table[min(longer)][1] if longer else table[max(shorter)][1]
+    return low, high
 
 
 def _week(name):
@@ -302,13 +323,13 @@ class ModeHighs(BaseHighs):
         return done
 
     def run(self):
-        # PROGRESS lines are read by the website's solve job (solver_jobs.py) to show which plan is being solved
-        print(f"{PROGRESS} plan {self.plan_runs + 1} started", flush=True)
+        # Log lines only: the page's progress text comes from run_optimizer.progress (PROGRESS lines, §323)
+        print(f"Solver run {self.plan_runs + 1} started", flush=True)
         self.before_plan()
         t0 = time.perf_counter()
         status = super().run()
         info = self.getInfo()
-        print(f"{PROGRESS} plan {self.plan_runs + 1} done in {time.perf_counter() - t0:.0f} s: "
+        print(f"Solver run {self.plan_runs + 1} done in {time.perf_counter() - t0:.0f} s: "
               f"{self.modelStatusToString(self.getModelStatus())}, gap {info.mip_gap:.2e}", flush=True)
         self.after_plan()
         return status

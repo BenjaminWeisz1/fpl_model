@@ -31,7 +31,7 @@ with them.
 
 --full-pool skips upstream's EV-per-price filter (a robustness check); output goes to a full_pool/ subfolder.
 --constraints takes forced decisions, usually from optimizer_app.py: {"hold": [ids], "avoid": [ids],
-"moves": [{"gw": 11, "out": id or null, "in": id or null}], "chips": {"wc": gw or null, "fh": .., "bb": .., "tc": ..}}.
+"hold_week": [ids], "avoid_week": [ids] (every week, or the first week only; §322), "moves": [{"gw": 11, "out": id or null, "in": id or null}], "chips": {"wc": gw or null, "fh": .., "bb": .., "tc": ..}}.
 See apply_constraints; chips are fixed weeks, never picked by the solver (chips.py, §226). Exits 3 if no plan satisfies
 them.
 """
@@ -39,6 +39,7 @@ import argparse
 import json
 import shutil
 import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -79,7 +80,7 @@ COVER_PASSES = solve_modes.COVER_PASSES  # Fast solves at most before the final 
 COVER_OPTIONS = ("bench_weights_by_week", "vcap_weight_by_week", "lineup_bonus", "captain_bonus")
 PRICE_OPTIONS = ("transfer_in_bonus", "transfer_out_bonus")  # price_terms.patch
 PRICE_FILE = "price.json"
-NO_CONSTRAINTS = {"hold": [], "avoid": [], "moves": [], "chips": dict(chip_rules.NO_CHIPS), "prices": False}
+NO_CONSTRAINTS = {"hold": [], "avoid": [], "hold_week": [], "avoid_week": [], "moves": [], "chips": dict(chip_rules.NO_CHIPS), "prices": False}
 
 # Every setting the brief fixes; the rest stays at upstream's comprehensive_settings.json.
 OVERRIDES = {
@@ -246,11 +247,12 @@ def validate_constraints(constraints, gws, projection, fpl=None, team=None):
     free_hit = constraints["chips"]["fh"]
     known = set(projection["ID"])
     moves = constraints["moves"]
-    ids = [*constraints["hold"], *constraints["avoid"], *[m[side] for m in moves for side in ("out", "in") if m[side] is not None]]
+    chosen = [*constraints["hold"], *constraints["hold_week"], *constraints["avoid"], *constraints["avoid_week"]]
+    ids = [*chosen, *[m[side] for m in moves for side in ("out", "in") if m[side] is not None]]
     if not set(ids) <= known:
         raise ValueError(f"Unknown player IDs: {sorted(set(ids) - known)}")
-    if set(constraints["hold"]) & set(constraints["avoid"]):
-        raise ValueError("A player cannot be both held and avoided.")
+    if len(set(chosen)) < len(chosen):
+        raise ValueError("A player can be held or avoided only once, for this week or for every week.")
     for move in moves:
         if move["gw"] not in gws or (move["out"] is None and move["in"] is None):
             raise ValueError(f"Bad planned move: {move}")
@@ -258,12 +260,15 @@ def validate_constraints(constraints, gws, projection, fpl=None, team=None):
             raise ValueError(f"GW{free_hit} is the Free Hit week; its moves aren't transfers: {move}")
 
 
-def apply_constraints(options, constraints, gws, owned):
-    """Hold: owned stays every week, unowned is in the squad by the last GW. Avoid: owned is gone by the last GW, unowned is never bought."""
-    options["locked"] = [p for p in constraints["hold"] if p in owned]
-    options["locked_next_gw"] = [[p, gws[-1]] for p in constraints["hold"] if p not in owned]
-    options["banned"] = [p for p in constraints["avoid"] if p not in owned]
-    options["banned_next_gw"] = [[p, gws[-1]] for p in constraints["avoid"] if p in owned]
+def apply_constraints(options, constraints, gws):
+    """Hold: in the squad in every planned week; hold_week: in it in the first week. Avoid: in it in no planned week;
+    avoid_week: not in it in the first week. Owned or not alike, so an unowned hold is bought in the first week and an
+    owned avoid is sold then (user decision 2026-12-21: this week or every week only, §322). On a Free Hit week the rule
+    applies to the Free Hit squad (the solver's locked and banned rules)."""
+    options["locked"] = list(constraints["hold"])
+    options["locked_next_gw"] = [[p, gws[0]] for p in constraints["hold_week"]]
+    options["banned"] = list(constraints["avoid"])
+    options["banned_next_gw"] = [[p, gws[0]] for p in constraints["avoid_week"]]
     options["booked_transfers"] = [{"gw": m["gw"], "transfer_out": m["out"], "transfer_in": m["in"]} for m in constraints["moves"]]
     options.update(chip_rules.solver_options(constraints.get("chips")))
 
@@ -340,6 +345,11 @@ def plan_shape(summary):
     return {w: (s["lineup"], s["bench"], s["captain"]) for w, s in summary.items()}
 
 
+def progress(text):
+    """One line of the Solver page's progress text (solver_jobs.py and cloud_service.py read PROGRESS lines; §323)."""
+    print(f"{solve_modes.PROGRESS} {text}", flush=True)
+
+
 def solve_with_cover(data, options, mode, projection, gws, on_solution=None):
     """Fast passes until the plan's XI, bench and captain stop changing, then the chosen mode with the last terms.
 
@@ -349,6 +359,7 @@ def solve_with_cover(data, options, mode, projection, gws, on_solution=None):
     fast = {**options, **solve_modes.solver_options("fast")}
     passes, terms, shape = [], {}, None
     for k in range(COVER_PASSES):
+        progress(f"Step 1 of 2: quick plans to see who may miss games ({k + 1} of up to {COVER_PASSES})")
         solve_modes.install(solver, "fast")
         results = solver.solve_multi_period_fpl(data, {**fast, **terms})
         if not results:
@@ -360,6 +371,7 @@ def solve_with_cover(data, options, mode, projection, gws, on_solution=None):
         if new_shape == shape:
             break
         shape = new_shape
+    progress("Step 2 of 2: finding the best plan")
     solve_modes.install(solver, mode)
     final_options = {**options, **terms}
     if on_solution:
@@ -381,6 +393,8 @@ def main():
     parser.add_argument("--partial", action="store_true")
     parser.add_argument("--prices", action="store_true")
     args = parser.parse_args()
+    started = time.monotonic()
+    progress("Getting FPL's data and your squad ready")
 
     fpl, fixtures, team, gws, projection = load_state(args.team, args.horizon)
     constraints = json.loads(args.constraints.read_text(encoding="utf-8")) if args.constraints else NO_CONSTRAINTS
@@ -407,7 +421,7 @@ def main():
     print(f"Solve mode: {args.mode}" + (f" (measured: {solve_modes.MEASURED[args.mode]})" if args.mode in solve_modes.MEASURED else ""))
     if args.full_pool:
         options["ev_per_price_cutoff"] = 0
-    apply_constraints(options, constraints, gws, {p["element"] for p in team["picks"]})
+    apply_constraints(options, constraints, gws)
     apply_prices(options, constraints, fpl, team, gws, out_dir)
 
     # Upstream's lookups go through these two; feed them the snapshot just saved so the solve and the replay see one state.
@@ -424,19 +438,25 @@ def main():
         options["on_solution"] = partial_writer(out_dir, run, options.get("num_iterations", 1))
     use_cover = solve_modes.cover_on(args.mode)
     run["cover"] = bool(use_cover)
+    run["prices"] = bool(constraints["prices"])
+    prepared = time.monotonic()
     if use_cover:
         on_solution = options.pop("on_solution", None)
         results, record = solve_with_cover(data, options, args.mode, projection, gws, on_solution)
         if record:
             (out_dir / "cover.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
+            run["cover_passes"] = len(record["passes"])
     else:
         (out_dir / "cover.json").unlink(missing_ok=True)
+        progress("Finding the plan")
         results = solver.solve_multi_period_fpl(data, options)
     options.pop("on_solution", None)
     if not results:
         print("No plan satisfies these constraints.")
         sys.exit(INFEASIBLE_EXIT)
 
+    # Seconds per phase (§319 addendum): fetching and building, then the cover passes and the mode's own solve together.
+    run["seconds"] = {"prepare": round(prepared - started, 1), "solve": round(time.monotonic() - prepared, 1)}
     settings = {k: v for k, v in options.items() if k not in (*COVER_OPTIONS, *PRICE_OPTIONS)}
     for row in write_plans(out_dir, results, {**run, "settings": settings}):
         print({k: v for k, v in row.items() if k != "plan"})

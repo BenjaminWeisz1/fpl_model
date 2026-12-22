@@ -43,7 +43,8 @@ RUN_FILES = ("plan_*.csv", "solver_summary.json", "plans.md", "plans.html", "pla
 def mode_info():
     return [{"name": m, "measured": solve_modes.MEASURED[m],
              "plans": solve_modes.solver_options(m)["num_iterations"], "limit_s": solve_modes.time_limit(m),
-             "solver_s": solve_modes.solver_options(m)["secs"]}
+             "solver_s": solve_modes.solver_options(m)["secs"],
+             "minutes": {h: solve_modes.run_minutes(m, h) for h in range(1, HORIZON + 1)}}
             for m in solve_modes.MODES]
 
 
@@ -141,6 +142,7 @@ def check_request(request):
     if not team:
         raise ValueError("Load a team first.")
     constraints = {"hold": request.get("hold", []), "avoid": request.get("avoid", []),
+                   "hold_week": request.get("hold_week", []), "avoid_week": request.get("avoid_week", []),
                    "moves": request.get("moves", []), "chips": request.get("chips", {}),
                    "prices": bool(request.get("prices", False))}
     return mode, horizon, team, constraints
@@ -262,7 +264,7 @@ class Job:
                 return "A solve is already running."
             self.state = {"status": "running", "mode": mode, "horizon": horizon, "started": time.time(),
                           "limit_s": solve_modes.time_limit(mode), "plans": solve_modes.solver_options(mode)["num_iterations"],
-                          "progress": "fetching FPL data and building the model", "lines": [], "partial": 0}
+                          "progress": "Getting FPL's data and your squad ready", "lines": [], "partial": 0}
             self.partial_html = None
             self._pending = None
         FOLDER.mkdir(parents=True, exist_ok=True)
@@ -299,7 +301,7 @@ class Job:
                 return self._set(status="failed", finished=time.time(), message=INFEASIBLE_MESSAGE)
             if code != 0:
                 return self._failed("The solve failed: " + self._tail())
-            self._set(progress="checking the plans (replay)")
+            self._set(progress="Checking the plan")
             code = self._step(["-m", "fpl_model.optimizer.replay_plans", str(FOLDER)], deadline)
             if self.state.get("stopped"):
                 return self._stopped()

@@ -70,5 +70,15 @@ class TestModeHighs(unittest.TestCase):
             self.assertIn("gap", solve_modes.solver_options(mode))
 
 
+def test_run_minutes_by_horizon():
+    """Measured horizons give their own range; others take the neighbours' (low of shorter, high of longer); Deep's
+    high end never passes its solver limit (§320)."""
+    assert solve_modes.run_minutes("deep", 6) == solve_modes.RUN_MINUTES["deep"][6]
+    assert solve_modes.run_minutes("deep", 5) == (solve_modes.RUN_MINUTES["deep"][4][0], solve_modes.RUN_MINUTES["deep"][6][1])
+    assert solve_modes.run_minutes("deep", 1) == solve_modes.RUN_MINUTES["deep"][2]
+    assert all(solve_modes.run_minutes("fast", h)[1] < 2 for h in range(1, 11))
+    assert max(high for _, high in solve_modes.RUN_MINUTES["deep"].values()) <= solve_modes.solver_options("deep")["secs"] / 60
+
+
 if __name__ == "__main__":
     unittest.main()

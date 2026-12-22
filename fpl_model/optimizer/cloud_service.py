@@ -22,7 +22,7 @@ Closing the request cancels the solve: before each event the service checks whet
 
 Each solve runs run_optimizer.py and then replay_plans.py in its own temporary folder (on Cloud Run /tmp is memory and
 counts toward the container's memory; the files are small), stopped at solve_modes.time_limit(mode), which the image
-caps under Cloud Run's 60-minute request limit (SOLVER_RUN_LIMIT_S). Deep's own solver limit (1,800 s) is unchanged, so
+caps under Cloud Run's 60-minute request limit (SOLVER_RUN_LIMIT_S). Deep's own solver limit (2,400 s since §320) is below that cap, so
 a Deep plan still unproven then is kept and marked, as on the local site (§277). One solve per process at a time:
 a second one gets 429 here, as it does from Cloud Run when every solver container is busy.
 
@@ -72,7 +72,7 @@ def default_steps(folder, mode, horizon):
         (None, ["-m", "fpl_model.optimizer.run_optimizer", "--team", str(folder / "request_team.json"),
                 "--horizon", str(horizon), "--mode", mode, "--constraints", str(folder / "request_constraints.json"),
                 "--out", str(folder)], "The solve failed: "),
-        ("checking the plan (replay)", ["-m", "fpl_model.optimizer.replay_plans", str(folder)],
+        ("Checking the plan", ["-m", "fpl_model.optimizer.replay_plans", str(folder)],
          "The plan failed the replay check:\n"),
     ]
 
@@ -134,11 +134,27 @@ def run_step(args, deadline, send, keepalive_s=KEEPALIVE_S):
         raise
 
 
-def solve_stream(request, emit, steps=None, limit_s=None, keepalive_s=None):
+def solve_stats(folder):
+    """What the log keeps about a finished solve (solver_summary.json): the plan's status and gap, the phase times, the
+    player pool and whether cover and the price option were on. Nothing about the squad."""
+    try:
+        summary = json.loads((folder / "solver_summary.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    plan = (summary.get("plans") or [{}])[0]
+    seconds = summary.get("seconds", {})
+    return {"status": plan.get("solve_status"), "gap": plan.get("mip_gap"), "prepare_s": seconds.get("prepare"),
+            "solve_s": seconds.get("solve"), "pool": summary.get("pool_size"), "cover_passes": summary.get("cover_passes"),
+            "prices": summary.get("prices")}
+
+
+def solve_stream(request, emit, steps=None, limit_s=None, keepalive_s=None, stats=None):
     """Run one solve, calling emit(event dict) for each event of the stream; returns the last event. An error raised by
     emit (the client has gone) kills the running step and propagates. steps, limit_s and keepalive_s default to
-    default_steps, solve_modes.time_limit(mode) and KEEPALIVE_S (tests pass small ones)."""
+    default_steps, solve_modes.time_limit(mode) and KEEPALIVE_S (tests pass small ones). A dict passed as stats gets
+    each step's seconds and, once the solve step has run, solve_stats."""
     started = time.monotonic()
+    stats = {} if stats is None else stats
     steps = steps or default_steps
     keepalive_s = keepalive_s or KEEPALIVE_S
 
@@ -158,11 +174,15 @@ def solve_stream(request, emit, steps=None, limit_s=None, keepalive_s=None):
         (folder / "request_team.json").write_text(json.dumps(team), encoding="utf-8")
         (folder / "request_constraints.json").write_text(json.dumps(constraints), encoding="utf-8")
         send("start", mode=mode, horizon=horizon, limit_s=limit)
-        send("progress", text="fetching FPL data and building the model")
+        send("progress", text="Getting FPL's data and your squad ready")
         for text, args, failure in steps(folder, mode, horizon):
             if text:
                 send("progress", text=text)
+            step_started = time.monotonic()
             code, lines = run_step(args, deadline, send, keepalive_s)
+            stats.setdefault("steps_s", []).append(round(time.monotonic() - step_started))
+            if failure.startswith("The solve"):
+                stats.update(solve_stats(folder))
             if code == STOPPED:
                 return send("failed", message=f"Stopped at the time limit ({round(limit / 60)} minutes) before a "
                                               "checked plan was ready.")
@@ -184,11 +204,15 @@ def allowed(path, role=None):
     return False
 
 
-def log_solve(body, outcome, started):
-    """One log line per solve: its mode, horizon, outcome and duration. Nothing else from the request."""
+def log_solve(body, outcome, started, stats=None):
+    """One log line per solve: its mode, horizon, outcome and duration, then (since §319's addendum) the solve's stats
+    as key=value pairs (solve_stats; steps_s = seconds of the solve and replay steps). Nothing else from the request."""
     mode = body.get("mode") if body.get("mode") in solve_modes.MODES else "?"
     horizon = body.get("horizon") if isinstance(body.get("horizon"), int) else "?"
-    print(f"solve: {mode}, {horizon} weeks, {outcome} after {time.monotonic() - started:.0f} s", flush=True)
+    extra = " ".join(f"{k}={'/'.join(map(str, v)) if isinstance(v, list) else v}" for k, v in (stats or {}).items()
+                     if v is not None)
+    print(f"solve: {mode}, {horizon} weeks, {outcome} after {time.monotonic() - started:.0f} s" + (f"; {extra}" if extra else ""),
+          flush=True)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -292,6 +316,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _solve(self, body):
         started = time.monotonic()
+        stats = {}
         if not _SOLVE_LOCK.acquire(blocking=False):
             return self._json({"ok": False, "busy": True, "message": BUSY_MESSAGE}, 429)
         try:
@@ -301,13 +326,13 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header("Transfer-Encoding", "chunked")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
-            last = solve_stream(body, self._chunk)
-            log_solve(body, last["event"], started)
+            last = solve_stream(body, self._chunk, stats=stats)
+            log_solve(body, last["event"], started, stats)
             self.wfile.write(b"0\r\n\r\n")
             self.wfile.flush()
         except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             self.close_connection = True   # the client left; solve_stream has already killed the solver
-            log_solve(body, "cancelled (the client left)", started)
+            log_solve(body, "cancelled (the client left)", started, stats)
         finally:
             _SOLVE_LOCK.release()
 
