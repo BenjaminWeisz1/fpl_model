@@ -94,18 +94,41 @@
       <div class="table-wrap"><table id="f-table" class="heat compact fixtures"></table></div>
     </section>
     <section id="view-solver" class="view">
+      <div class="s-top">
+        <div>
+          <h1 class="s-title">Transfer planner</h1>
+          <p class="s-intro">Load your squad, choose how far ahead to plan, then solve. The plan says which transfers to make each week.</p>
+        </div>
+        <button class="s-help-btn" id="s-help-btn" aria-expanded="false" aria-controls="s-help" title="How the planner works">?</button>
+      </div>
+      <div class="s-help" id="s-help" hidden>
+        <div class="s-help-head"><h2>How the planner works</h2><button class="link" id="s-help-close">close</button></div>
+        <ol>
+          <li><b>Your squad.</b> Enter your FPL team ID and press Load. The planner rebuilds your squad, bank and free transfers from FPL's
+            public pages. If FPL has given everyone extra free transfers, or you've already played a chip this week, paste your team's JSON instead.</li>
+          <li><b>Plan.</b> <i>Weeks ahead</i> is how many gameweeks the plan covers; longer plans see more fixtures but take longer to
+            solve. <i>Deep</i> finds the best plan the model can prove; <i>Fast</i> is a quick approximation.</li>
+          <li><b>Chips</b> (optional). Pick the week for any chip you want to play. The planner never chooses a chip or its week itself.</li>
+          <li><b>Players</b> (optional). <i>Target / hold</i> forces a player into the plan, <i>Avoid / sell</i> keeps one out, for this week only or for
+            every week of the plan, and
+            <i>Planned moves</i> fixes a transfer in a given week. Leave them empty to let the planner decide.</li>
+          <li><b>Solve.</b> The bar at the bottom shows about how long it will take. You'll see this week's moves and line-up first,
+            then every week's squad.</li>
+        </ol>
+        <p class="note">Hover over or tap any <span class="s-tip-demo">i</span> for what a setting does.</p>
+      </div>
       <div class="s-grid">
-        <div class="controls s-card">
-          <h2>Squad</h2>
-          <div class="group chips">
+        <div class="controls s-card" id="s-squad-card">
+          <h2 class="s-step-h"><span class="s-step">1</span>Your squad</h2>
+          <div class="group chips s-source">
             <button class="chip" data-source="id">FPL team ID</button>
             <button class="chip" data-source="json">Paste JSON</button>
           </div>
           <div id="s-src-id" class="s-src">
             <input id="s-id" type="search" inputmode="numeric" placeholder="Team ID" aria-label="FPL team ID">
             <button class="s-btn" data-load>Load</button>
-            <p class="note">Rebuilt from FPL's public pages and checked against FPL's own bank, squad and hits. It can't see
-              extra free transfers FPL gives everyone, or a chip already activated for this week: paste the JSON then.</p>
+            <p class="note">Your team ID is the number in your FPL points page's address. The planner can't see extra free
+              transfers FPL gives everyone, or a chip already played this week: paste the JSON then.</p>
           </div>
           <div id="s-src-json" class="s-src" hidden>
             <textarea id="s-json" rows="6" placeholder="JSON in team_data.json's format (FPL's my-team page)" aria-label="Team JSON"></textarea>
@@ -118,34 +141,70 @@
           </div>
         </div>
 
-        <div class="controls s-card">
-          <h2>Solve</h2>
-          <div class="control-row">
-            <label>Horizon <select id="s-horizon"></select></label>
-            <span class="group chips" id="s-mode" role="radiogroup" aria-label="Solve mode"></span>
+        <div class="controls s-card s-locked" id="s-plan-card">
+          <button type="button" class="s-lock-note" id="s-lock-note">Load your squad in step 1 first: these settings open once it's loaded.</button>
+          <h2 class="s-step-h"><span class="s-step">2</span>Plan</h2>
+          <div class="s-field">
+            <label class="s-field-l" for="s-horizon">Weeks ahead <button type="button" class="s-tip" aria-label="About weeks ahead"
+              data-tip="How many gameweeks the plan covers, starting with the coming one. More weeks see more fixtures, but a Deep solve takes longer: about a minute for 2 weeks, up to 40 minutes for 10."
+              >i</button></label>
+            <select id="s-horizon"></select>
+          </div>
+          <div class="s-field">
+            <span class="s-field-l">Mode <button type="button" class="s-tip" aria-label="About the modes"
+              data-tip="Deep searches until it can prove no plan scores more. Fast stops after a minute and only plans transfers in the first 4 weeks; in tests it scored up to 1.15 points below Deep over the plan."
+              >i</button></span>
+            <span class="group chips s-modes" id="s-mode" role="radiogroup" aria-label="Solve mode"></span>
           </div>
           <p class="note" id="s-mode-note"></p>
-          <label class="s-check"><input type="checkbox" id="s-prices"> I'll make this week's transfers before tonight's price change</label>
-          <p class="note">Each of this week's buys and sales then counts what tonight's predicted price change adds to or takes
-            from your budget (FPL's projected progress), at 0.1M = 0.03 points per gameweek left in the season.</p>
-          <h3>Chip weeks</h3>
-          <div class="control-row" id="s-chips"></div>
-          <p class="note">Fixed by you; the solver never picks a chip or its week.</p>
-          <h3>Forced decisions</h3>
+          <label class="s-check"><input type="checkbox" id="s-prices"> <span>I'll make this week's transfers before tonight's price change</span>
+            <button type="button" class="s-tip" aria-label="About price changes"
+              data-tip="Tick this if you'll transfer before tonight's price changes. Buying a player FPL predicts will rise tonight, or selling one predicted to fall, then counts as extra budget for the rest of the season (0.1M is worth 0.03 points per gameweek left). Only this week's moves are affected."
+              >i</button></label>
+
+          <h2 class="s-step-h"><span class="s-step">3</span>Chips <span class="s-opt-l">optional</span>
+            <button type="button" class="s-tip" aria-label="About chips"
+              data-tip="Choose a week for any chip you want to play and the plan is built around it. The planner never picks a chip or its week by itself; leave them on none to plan without chips."
+              >i</button></h2>
+          <div class="s-chipgrid" id="s-chips"></div>
+
+          <h2 class="s-step-h"><span class="s-step">4</span>Players <span class="s-opt-l">optional</span></h2>
           <div class="s-pair">
-            <div><div class="label">Target / hold</div><div id="s-hold-pick"></div><div class="s-tags" id="s-hold"></div></div>
-            <div><div class="label">Avoid / sell</div><div id="s-avoid-pick"></div><div class="s-tags" id="s-avoid"></div></div>
+            <div>
+              <div class="s-field-l">Target / hold <button type="button" class="s-tip" aria-label="About target / hold"
+                data-tip="Players the plan must include. This week: in your squad for the coming gameweek (bought now if you don't own them, kept now if you do); later weeks are free. Every week: in your squad in every week of the plan."
+                >i</button></div>
+              <div id="s-hold-pick"></div><div class="s-tags" id="s-hold"></div>
+            </div>
+            <div>
+              <div class="s-field-l">Avoid / sell <button type="button" class="s-tip" aria-label="About avoid / sell"
+                data-tip="Players the plan must leave out. This week: not in your squad for the coming gameweek (sold now if you own them); later weeks are free. Every week: in no week of the plan."
+                >i</button></div>
+              <div id="s-avoid-pick"></div><div class="s-tags" id="s-avoid"></div>
+            </div>
           </div>
-          <div class="label">Planned moves <button class="link" id="s-add-move">+ add</button></div>
+          <div class="s-field-l">Planned moves <button type="button" class="s-tip" aria-label="About planned moves"
+            data-tip="A transfer you've already decided on, in a given week: who goes out, who comes in, or both. The planner fits everything else around it."
+            >i</button> <button class="link" id="s-add-move">+ add a move</button></div>
           <div id="s-moves"></div>
-          <div class="s-actions"><button class="s-btn primary" id="s-run" disabled>Solve</button></div>
+
+          <div class="s-solvebar">
+            <div class="s-est-wrap">
+              <div class="s-est" id="s-est"></div>
+              <div class="note" id="s-est-sub"></div>
+            </div>
+            <button class="s-btn primary" id="s-run" disabled>Solve</button>
+          </div>
           <div id="s-run-msg" class="s-notice" hidden></div>
         </div>
       </div>
+      <div class="s-tipbox" id="s-tipbox" role="tooltip" hidden></div>
 
       <div id="s-progress" class="controls s-card" hidden>
         <div id="s-progress-text"></div>
         <div class="s-track"><div id="s-bar" class="s-bar"></div></div>
+        <p class="note" id="s-keep" hidden>Keep this page open until the plan arrives: if you leave it or your phone locks, the
+          plan is lost. The screen stays on while it solves.</p>
         <button class="link" id="s-cancel" hidden>cancel</button>
       </div>
 

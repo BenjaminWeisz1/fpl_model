@@ -288,3 +288,91 @@ table.heat tr:hover td.name { background: #f0f2f6; }
   .teams-grid { gap: 16px; }
 }
 .s-check { display: flex; align-items: center; gap: 6px; margin: 10px 0 0; font-size: 13px; }
+
+/* Solver controls, redesigned 2026-12-22 (user: text too small, settings unexplained): bigger type, numbered steps,
+   (i) tips, a ? help panel and a Solve bar with the time. Two columns (user's choice 2026-12-22). */
+#view-solver { font-size: 16px; }
+#view-solver .note { font-size: 14px; line-height: 1.45; }
+#view-solver .label { font-size: 14px; }
+#view-solver button.chip { font-size: 15px; padding: 5px 14px; border-radius: 16px; }
+#view-solver button.link { font-size: 14px; }
+#view-solver select, #view-solver input[type=search], #view-solver textarea { font-size: 16px; }
+#view-solver .controls select, #view-solver .controls input[type=search] { height: 38px; padding: 4px 8px; }
+.s-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin: 4px 0 12px; }
+.s-title { font-size: 24px; margin: 0 0 2px; }
+.s-intro { margin: 0; color: var(--muted); font-size: 15px; }
+.s-help-btn { flex: none; width: 36px; height: 36px; border-radius: 50%; border: 2px solid var(--accent); background: #fff;
+              color: var(--accent); font: 700 18px/1 system-ui, sans-serif; cursor: pointer; }
+.s-help-btn[aria-expanded=true], .s-help-btn:hover { background: var(--accent); color: #fff; }
+.s-help { background: #fbf8fc; border: 1px solid #d9c7dc; border-left: 4px solid var(--accent); border-radius: 6px;
+          padding: 10px 16px 6px; margin-bottom: 16px; }
+.s-help[hidden] { display: none; }
+.s-help-head { display: flex; justify-content: space-between; align-items: baseline; }
+.s-help h2 { margin: 2px 0 4px; font-size: 18px; }
+.s-help ol { margin: 6px 0; padding-left: 22px; }
+.s-help li { margin: 6px 0; line-height: 1.45; }
+.s-card { padding: 14px 18px 18px; }
+.s-card h2.s-step-h { display: flex; align-items: center; gap: 10px; font-size: 19px; margin: 18px 0 10px; }
+.s-card h2.s-step-h:first-child { margin-top: 2px; }
+.s-step { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%;
+          background: var(--accent); color: #fff; font-size: 15px; font-weight: 700; }
+.s-opt-l { font-size: 13px; font-weight: 400; color: var(--muted); border: 1px solid var(--line); border-radius: 10px; padding: 1px 8px; }
+.s-source { margin-bottom: 4px; }
+.s-src input[type=search] { flex: 1 1 160px; max-width: 220px; }
+.s-btn { font-size: 16px; padding: 6px 18px; border-radius: 6px; }
+.s-field { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin: 8px 0; }
+.s-field-l { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; min-width: 116px; margin: 4px 0; }
+.s-check { font-size: 15px; margin: 12px 0 0; align-items: flex-start; gap: 8px; }
+.s-check input { width: 18px; height: 18px; margin: 2px 0 0; flex: none; }
+.s-tip { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; flex: none;
+         border: 1px solid var(--muted); background: #fff; color: var(--muted); font: italic 700 12px/1 Georgia, serif;
+         cursor: help; padding: 0; vertical-align: 1px; }
+.s-tip:hover, .s-tip:focus-visible { border-color: var(--accent); color: #fff; background: var(--accent); outline: none; }
+.s-tip-demo { display: inline-flex; width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--muted); align-items: center;
+              justify-content: center; font: italic 700 11px/1 Georgia, serif; }
+.s-tipbox { position: absolute; z-index: 20; width: min(320px, calc(100vw - 16px)); background: #1d2330; color: #fff; font-size: 14px;
+            line-height: 1.45; padding: 9px 12px; border-radius: 6px; box-shadow: 0 4px 16px rgba(0, 0, 0, .25); }
+.s-tipbox[hidden] { display: none; }
+.s-chipgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 14px; }
+.s-chipgrid label { display: flex; flex-direction: column; align-items: stretch; gap: 4px; font-size: 14px; color: var(--muted); }
+.s-pair { gap: 18px; }
+.s-tag { font-size: 15px; padding: 3px 6px 3px 11px; }
+.s-move { grid-template-columns: 90px 1fr 1fr auto; }
+.s-solvebar { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; margin-top: 20px;
+              padding: 14px 16px; border-radius: 8px; background: #f4eff5; border: 1px solid #e2d5e4; }
+.s-est { font-size: 17px; }
+.s-est-wrap .note { margin: 2px 0 0; }
+.s-btn.primary { font-size: 18px; padding: 10px 40px; border-radius: 8px; }
+.s-btn.primary:not(:disabled):hover { filter: brightness(1.25); }
+#s-progress-text { font-size: 16px; }
+
+@media (max-width: 640px) {
+  #view-solver { font-size: 15px; }
+  .s-title { font-size: 20px; }
+  .s-card { padding: 10px 10px 14px; }
+  .s-pair { grid-template-columns: 1fr; }
+  .s-move { grid-template-columns: 1fr 1fr; }
+  .s-move select { grid-column: 1 / -1; }
+  .s-solvebar { position: sticky; bottom: 6px; z-index: 4; background: #fff; border: 2px solid var(--accent); }
+  .s-solvebar .s-btn.primary { flex: 1 1 100%; }
+  .s-field-l { min-width: 0; }
+}
+/* Target/hold and avoid/sell: this week or every week per player (§322) */
+.s-tags { flex-direction: column; align-items: stretch; gap: 6px; }
+.s-tag { display: flex; align-items: center; gap: 8px; border-radius: 8px; padding: 4px 4px 4px 10px; }
+.s-tag-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.s-when { display: inline-flex; flex: none; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #fff; }
+.s-when button { font: inherit; font-size: 13px; border: none; background: none; color: var(--muted); padding: 3px 9px; cursor: pointer; }
+.s-when button.on { background: var(--accent); color: #fff; }
+.s-tag .s-when button:hover { color: var(--accent); } .s-tag .s-when button.on:hover { color: #fff; }
+/* Before a squad is loaded the Plan card is greyed out and points to step 1 (§323) */
+.s-lock-note { display: none; }
+.s-card.s-locked { cursor: pointer; }
+.s-card.s-locked > :not(.s-lock-note) { opacity: .4; pointer-events: none; filter: grayscale(1); }
+.s-card.s-locked .s-lock-note { display: block; width: 100%; margin: 0 0 6px; padding: 10px 14px; text-align: left; cursor: pointer;
+                                font: 600 15px/1.4 system-ui, "Segoe UI", sans-serif; color: var(--accent); background: #f4eff5;
+                                border: 1px dashed var(--accent); border-radius: 6px; }
+.s-card.s-locked .s-lock-note::before { content: "\2190  "; }
+@media (max-width: 1000px) { .s-card.s-locked .s-lock-note::before { content: "\2191  "; } }
+@keyframes s-flash { 0%, 100% { box-shadow: 0 0 0 0 rgba(55, 0, 60, 0); } 30% { box-shadow: 0 0 0 4px rgba(55, 0, 60, .45); } }
+.s-card.s-flash { animation: s-flash 1.2s ease-out 1; }

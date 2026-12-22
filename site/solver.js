@@ -32,6 +32,7 @@
   let loaded = null;      // /api/solver/team result
   let source = ["id", "json"].includes(keep.get("solver.source")) ? keep.get("solver.source") : "id";
   const hold = [], avoid = [], moves = [];
+  const when = new Map();  // player id -> "week" (this week only, the default) or "every" (every planned week); §322
   let polling = null;
   let mode = null;        // the chosen solve mode
   let drawn = null;       // the finished run whose plan is on screen ("started:status")
@@ -90,13 +91,17 @@
   }
 
   function drawChosen(box, ids) {
-    box.innerHTML = ids.length ? ids.map((id) => `<span class="s-tag">${esc(label(player(id)))}<button data-id="${id}" title="Remove">×</button></span>`).join("")
+    const scope = (id, key, text) => `<button type="button" data-when="${key}" data-for="${id}" class="${when.get(id) === key ? "on" : ""}" ` +
+      `aria-pressed="${when.get(id) === key}">${text}</button>`;
+    box.innerHTML = ids.length ? ids.map((id) => `<span class="s-tag"><span class="s-tag-name">${esc(label(player(id)))}</span>` +
+      `<span class="s-when" role="group" aria-label="When">${scope(id, "week", "this week")}${scope(id, "every", "every week")}</span>` +
+      `<button data-id="${id}" title="Remove" aria-label="Remove">×</button></span>`).join("")
       : `<span class="label">None</span>`;
   }
   function addTo(ids, other, box, otherBox) {
     return (p, input) => {
       if (!p) return;
-      if (!ids.includes(p.id)) ids.push(p.id);
+      if (!ids.includes(p.id)) { ids.push(p.id); if (!other.includes(p.id)) when.set(p.id, "week"); }
       if (other.includes(p.id)) other.splice(other.indexOf(p.id), 1);
       input.value = "";
       drawChosen(box, ids); drawChosen(otherBox, other);
@@ -105,7 +110,7 @@
 
   function drawMoves() {
     const box = $("s-moves");
-    if (!moves.length) { box.innerHTML = `<span class="label">No planned moves.</span>`; return; }
+    if (!moves.length) { box.innerHTML = `<span class="label">None: the planner chooses every transfer.</span>`; return; }
     box.replaceChildren(...moves.map((move) => {
       const row = document.createElement("div");
       row.className = "s-move";
@@ -138,6 +143,7 @@
       const result = await post("/api/solver/team", body);
       if (!result.ok) { notice("s-team-msg", result.message); return; }
       loaded = result;
+      $("s-plan-card").classList.remove("s-locked");
       notice("s-team-msg", "");
       drawSquad();
       drawChips();
@@ -181,9 +187,23 @@
       b.classList.toggle("on", b.dataset.mode === mode);
       b.setAttribute("aria-checked", String(b.dataset.mode === mode));
     });
+    $("s-mode-note").textContent = MODE_NOTES[mode] || "";
+    drawEstimate();
+  }
+
+  // The time beside the Solve button: this mode at this horizon (solve_modes.RUN_MINUTES, §320). An older server
+  // without per-horizon times shows the mode's own sentence.
+  function drawEstimate() {
     const m = state.modes.find((x) => x.name === mode);
-    const minutes = Math.round(m.limit_s / 60);
-    $("s-mode-note").textContent = `${m.measured[0].toUpperCase()}${m.measured.slice(1)}. A run is stopped after ${minutes} minutes.`;
+    const h = Number($("s-horizon").value);
+    const range = m.minutes && m.minutes[String(h)];
+    let time = m.measured;
+    if (range) {
+      const [low, high] = range;
+      time = high < 0.9 ? "under a minute" : high <= 1.5 ? "about a minute"
+        : `about ${Math.max(1, Math.round(low))}–${Math.round(high)} minutes`;
+    }
+    $("s-est").innerHTML = `<b>${esc(modeName(mode))}</b>, ${h} week${h === 1 ? "" : "s"}: ${esc(time)}`;
   }
 
   // ── Run and progress ──────────────────────────────────────────────────────
@@ -192,7 +212,9 @@
     if (moves.some((m) => !m.out && !m.in)) { notice("s-run-msg", "Each planned move needs a transfer out or a transfer in."); return; }
     const chips = Object.fromEntries(state.chips.map((c) => [c.key, $(`s-chip-${c.key}`).value ? Number($(`s-chip-${c.key}`).value) : null]));
     const body = { team: loaded.team, horizon: Number($("s-horizon").value), mode, chips,
-                   hold, avoid, moves: moves.map((m) => ({ ...m })), prices: $("s-prices").checked };
+                   hold: hold.filter((id) => when.get(id) === "every"), hold_week: hold.filter((id) => when.get(id) !== "every"),
+                   avoid: avoid.filter((id) => when.get(id) === "every"), avoid_week: avoid.filter((id) => when.get(id) !== "every"),
+                   moves: moves.map((m) => ({ ...m })), prices: $("s-prices").checked };
     if (API) { runStream(body); return; }
     const result = await post("/api/solver/solve", body);
     if (!result.ok) { notice("s-run-msg", result.message); return; }
@@ -203,6 +225,19 @@
     setTimeout(() => $("s-progress").scrollIntoView({ behavior: "smooth", block: "start" }), 300);
   }
 
+  // A phone that sleeps or leaves the page closes the solve's request and its plan is lost (§283), so the screen is kept
+  // on while a cloud solve runs (Screen Wake Lock; browsers without it just skip this). The browser drops the lock when
+  // the page is hidden, so it is asked for again when the page is shown while the solve still runs.
+  const awake = {
+    lock: null,
+    async on() {
+      if (!("wakeLock" in navigator) || document.visibilityState !== "visible") return;
+      try { this.lock = await navigator.wakeLock.request("screen"); } catch { this.lock = null; }
+    },
+    off() { if (this.lock) this.lock.release().catch(() => {}); this.lock = null; },
+  };
+  document.addEventListener("visibilitychange", () => { if (streaming && document.visibilityState === "visible") awake.on(); });
+
   // The cloud solve: one request whose response streams start / progress / ping / done / failed events (cloud_service.py).
   // The page keeps its own job record in the shape drawJob() reads from the local server's polling.
   async function runStream(body) {
@@ -210,13 +245,15 @@
     streaming = controller;
     const m = state.modes.find((x) => x.name === body.mode);
     const job = { status: "running", mode: body.mode, horizon: body.horizon, started: Date.now() / 1000, elapsed_s: 0,
-                  limit_s: m.limit_s, progress: "connecting to the solver" };
+                  limit_s: m.limit_s, progress: "Connecting to the solver" };
     $("s-result").hidden = true;
     drawn = null;
     following = true;
     drawJob(job);
     setTimeout(() => $("s-progress").scrollIntoView({ behavior: "smooth", block: "start" }), 300);
     const tick = setInterval(() => { job.elapsed_s = Math.round(Date.now() / 1000 - job.started); drawJob(job); }, 1000);
+    awake.on();
+    $("s-keep").hidden = false;
     try {
       const response = await fetch(url("/api/solver/solve"), { method: "POST", headers: { "Content-Type": "application/json" },
                                                                 body: JSON.stringify(body), signal: controller.signal });
@@ -257,6 +294,8 @@
     } finally {
       clearInterval(tick);
       streaming = null;
+      awake.off();
+      $("s-keep").hidden = true;
     }
     job.finished = Date.now() / 1000;
     job.elapsed_s = Math.round(job.finished - job.started);
@@ -509,6 +548,43 @@
   }
 
   // ── Start ─────────────────────────────────────────────────────────────────
+  // ── Explanations: (i) tips on hover, focus or tap, and the ? help panel ──────
+  const MODE_NOTES = {
+    deep: "Proven best plan for the model's projections.",
+    fast: "A quick approximation: transfers in the first 4 weeks only.",
+  };
+  function tips() {
+    const box = $("s-tipbox");
+    let owner = null;
+    const hide = () => { box.hidden = true; owner = null; };
+    const show = (b) => {
+      owner = b;
+      box.textContent = b.dataset.tip;
+      box.hidden = false;
+      const r = b.getBoundingClientRect(), w = box.offsetWidth, gap = 8;
+      const left = Math.min(Math.max(gap, r.left + r.width / 2 - w / 2), document.documentElement.clientWidth - w - gap);
+      const below = r.bottom + gap + box.offsetHeight < window.innerHeight;
+      box.style.left = `${left + window.scrollX}px`;
+      box.style.top = `${(below ? r.bottom + gap : r.top - gap - box.offsetHeight) + window.scrollY}px`;
+    };
+    root.querySelectorAll(".s-tip").forEach((b) => {
+      b.addEventListener("mouseenter", () => show(b));
+      b.addEventListener("mouseleave", () => { if (document.activeElement !== b) hide(); });
+      b.addEventListener("focus", () => show(b));
+      b.addEventListener("blur", hide);
+      b.addEventListener("click", (e) => { e.preventDefault(); if (owner === b && !box.hidden) hide(); else show(b); });
+    });
+    document.addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); });
+    window.addEventListener("scroll", hide, { passive: true });
+  }
+  function help() {
+    const panel = $("s-help"), button = $("s-help-btn");
+    const set = (open) => { panel.hidden = !open; button.setAttribute("aria-expanded", String(open)); keep.set("solver.help", open ? "1" : "0"); };
+    button.addEventListener("click", () => set(panel.hidden));
+    $("s-help-close").addEventListener("click", () => set(false));
+    set(keep.get("solver.help") === null ? !keep.get("solver.id") : keep.get("solver.help") === "1");  // open on a first visit
+  }
+
   async function start() {
     try {
       state = await (await fetch(url("/api/solver/state"), { cache: "no-store" })).json();
@@ -534,7 +610,7 @@
     }));
     root.querySelectorAll("[data-load]").forEach((b) => b.addEventListener("click", loadTeam));
     $("s-id").addEventListener("keydown", (e) => { if (e.key === "Enter") loadTeam(); });
-    $("s-horizon").addEventListener("change", () => { drawChips(); drawMoves(); });
+    $("s-horizon").addEventListener("change", () => { drawChips(); drawMoves(); drawEstimate(); });
     $("s-mode").addEventListener("click", (e) => {
       const b = e.target.closest("[data-mode]");
       if (b) { mode = b.dataset.mode; keep.set("solver.mode", mode); drawMode(); }
@@ -543,20 +619,31 @@
     $("s-avoid-pick").append(picker("Add a player to avoid or sell", addTo(avoid, hold, $("s-avoid"), $("s-hold"))));
     for (const [box, ids] of [[$("s-hold"), hold], [$("s-avoid"), avoid]]) {
       box.addEventListener("click", (e) => {
+        const scope = e.target.closest("[data-when]");
+        if (scope) when.set(Number(scope.dataset.for), scope.dataset.when);
         const b = e.target.closest("[data-id]");
-        if (b) { ids.splice(ids.indexOf(Number(b.dataset.id)), 1); drawChosen($("s-hold"), hold); drawChosen($("s-avoid"), avoid); }
+        if (b) ids.splice(ids.indexOf(Number(b.dataset.id)), 1);
+        if (scope || b) { drawChosen($("s-hold"), hold); drawChosen($("s-avoid"), avoid); }
       });
     }
     $("s-add-move").addEventListener("click", () => { moves.push({ gw: weeks()[0], out: null, in: null }); drawMoves(); });
     $("s-run").addEventListener("click", run);
+    // Until a squad is loaded the Plan card is greyed out; a click anywhere on it points to step 1 (§323).
+    $("s-plan-card").addEventListener("click", () => {
+      if (loaded) return;
+      const card = $("s-squad-card");
+      card.scrollIntoView({ behavior: "smooth", block: "center" });
+      (source === "id" ? $("s-id") : $("s-json")).focus({ preventScroll: true });
+      card.classList.remove("s-flash"); void card.offsetWidth; card.classList.add("s-flash");
+    });
     if (API) {
       $("s-cancel").textContent = "stop watching";  // a cloud solve can't be stopped once started (§283)
-      const shared = document.createElement("p");
-      shared.className = "note";
-      shared.textContent = `The solver is shared: ${SOLVES_AT_ONCE} solves can run at a time. If both are in use, you'll be ` +
-        `asked to try again in a few minutes (a Deep solve can take up to ${longest()} minutes).`;
-      $("s-run-msg").before(shared);
+      $("s-est-sub").textContent = `The solver is shared: ${SOLVES_AT_ONCE} solves can run at a time. If both are in use, ` +
+        `you'll be asked to try again in a few minutes.`;
+    } else {
+      $("s-est-sub").textContent = "Times are for the online solver; this computer is usually a little faster.";
     }
+    tips(); help();
     $("s-cancel").addEventListener("click", () => (API ? streaming && streaming.abort() : post("/api/solver/cancel", {}).then(poll)));
     drawSource(); drawChips(); drawMode(); drawMoves();
     drawChosen($("s-hold"), hold); drawChosen($("s-avoid"), avoid);
