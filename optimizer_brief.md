@@ -1,12 +1,21 @@
 # Optimizer brief
 
-Status: not started. Everything below was checked on 2026-10-30, the day before the GW9 deadline
-(2026-10-31 11:00 UTC). Re-check prices and `team_data.json` if a later session runs after that.
+Status: built (§148) and extended since; the original GW9 brief follows, checked on 2026-10-30. What has changed
+since is listed under Task; the code (`run_optimizer.py`, `solve_modes.py`, `replay_plans.py`) is the reference.
 
 ## Task
 
 **Since GW11 (2026-11-10, §215) the horizon is 10 gameweeks**, set by `scripts/forecast_horizon.py`, and `xmin_lb`
-is 37.5 per gameweek (375). The text below is the original GW9 brief.
+is 37.5 per gameweek (375). Later changes, newest last:
+- **One plan per solve since 2026-12-11 (§282):** modes Fast and Deep (the default); "3 plans", `num_iterations` 3 and
+  the alternatives cut below are history (the cut still exists in `solve_modes` for a possible 1/2/3-plan choice).
+- **Deep:** gap 0, `secs` 2400 since 2026-12-22 (§320; 1800 before), cover terms since §297. Fast: gap 0.05%, 60 s,
+  transfers in the first 4 weeks only.
+- **Forced decisions (§322):** `hold` / `avoid` = every planned week, `hold_week` / `avoid_week` = the first week only,
+  owned or not (solver `locked`, `banned`, `locked_next_gw`, `banned_next_gw`).
+- **Price option (§319):** see "Prices are fixed" below.
+
+The text below is the original GW9 brief.
 
 
 Maximise my time-decayed FPL points over the next 5 gameweeks (GW9–13) from my current squad. Predicted points come from

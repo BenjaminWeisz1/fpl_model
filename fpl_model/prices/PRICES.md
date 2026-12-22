@@ -1,7 +1,12 @@
-# Price changes: hourly log (§319)
+# Price changes: hourly log and the Solver option (§319)
 
-Goal (user request 2026-12-21): the Solver page gets a checkbox "take tonight's price changes into account". The
-first step is a history to fit tonight's rise and fall chances on; FPL keeps none, so we log it ourselves.
+Goal (user request 2026-12-21): the Solver page gets a checkbox "take tonight's price changes into account" (built,
+below). Its chances use an interim rule on FPL's own projected progress until about three weeks of hourly log exist to
+fit them on; FPL keeps no history of progress, so we log it ourselves.
+
+Status 2026-12-22: both loggers running (the Windows task since 2026-12-21; the Cloud Run job deployed 2026-12-22
+06:28 UTC, its first two runs wrote snapshots, so FPL answers Google's servers); the Solver option is live on the
+public site.
 
 ## The log
 `python -u -X utf8 -m fpl_model.prices.log_prices [--out DIR]` saves one gzipped CSV per run,
@@ -17,7 +22,13 @@ Two schedulers, both hourly at minute 5:
 - **Cloud Run job `fpl-price-logger`**, started by Cloud Scheduler `fpl-price-logger-hourly` (europe-west1), writing to
   the bucket `<project>-fpl-prices`. Set up or update with `python -u -X utf8 -m tools.deploy_price_logger` (only when
   `log_prices.py` changes); copy its files here with `--pull` (local files are never replaced). Costs and limits are in
-  that script's docstring. Once it runs reliably the Windows task can go.
+  that script's docstring. Deployed 2026-12-22 (record: `data/cloud/price_logger.json`). Check:
+  `gcloud storage cat gs://fpl-solver-fpl-prices/runs.log`. Pause:
+  `gcloud scheduler jobs pause fpl-price-logger-hourly --location=europe-west1`. Once it runs reliably the Windows
+  task can go.
+
+While both run, most hours have two snapshots a few seconds apart in `data/raw/fpl_prices/<season>/` after a pull:
+keep one per hour (the one nearer minute 5) when fitting.
 
 ## Decisions so far (user, 2026-12-21)
 - 0.1M of selling value or bank is worth 0.03 points per gameweek left in the season, **not discounted** by the
@@ -48,7 +59,12 @@ change": `tonight.move_credits` gives each possible first-week buy value x (P(ri
 owned player value x (selling price now - expected selling price after tonight); `price_terms.patch` adds them to week
 1's objective; `price.json` holds them and `replay_plans.py` scores them; `plan.json` has `price` (the plan's credit,
 the value of 0.1M, tonight's deadline) and the page shows it as a stat. Chances come from the live bootstrap the solve
-fetches, so they are as fresh as FPL's (15 minutes). The cloud Solver gets the option at its next deploy.
+fetches, so they are as fresh as FPL's (15 minutes). Live on the cloud Solver since the 2026-12-22 deploy.
 Note on buys: buying before a rise leaves the bank 0.1M up, but the player's selling price is then 0.1M below that of a
-player bought after the rise until his gain reaches an even number of tenths; the credit counts the bank, i.e. spending
-power while he is held.
+player bought after the rise until their gain reaches an even number of tenths; the credit counts the bank, i.e.
+spending power while they are held.
+
+## Next (AGENDA "Price changes")
+After about three weeks of log (mid-January 2027): check the interim rule against what happened (is +/-100% the
+trigger? Bahoya), then fit tonight's chances from progress and hourly rate. Tied-up money after the horizon is
+deferred (user).

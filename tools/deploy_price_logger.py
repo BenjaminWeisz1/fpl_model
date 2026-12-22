@@ -10,8 +10,9 @@ deploy once, and again only when log_prices.py changes.
 
 What caps the bill: the job runs one task (1 vCPU, 512 MiB) for about 10 seconds, at most 2 minutes, once an hour;
 about 720 runs a month sit inside Cloud Run's free allowance. Cloud Scheduler gives 3 jobs free per billing account
-(this is one). The bucket grows by about 17 KB an hour, about 150 MB a season. Worst case well under $1 a month; the
-project's enforced Cloud Run spend cap (deploy_solver.py) also applies.
+(this is one). The bucket grows by about 17 KB an hour, about 150 MB a season. Each redeploy leaves a ~50 MB image in
+Artifact Registry (old ones are not deleted). Worst case well under $1 a month. The project's enforced spend cap covers
+Cloud Run (the job), not Cloud Storage or Cloud Scheduler, which can cost only cents.
 
 Identity: the job and the scheduler both use the service account fpl-price-logger, which may only write objects to
 this bucket (roles/storage.objectUser) and start this job (roles/run.invoker). Needs the gcloud CLI, signed in, with
