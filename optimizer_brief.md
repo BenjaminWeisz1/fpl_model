@@ -138,7 +138,9 @@ below. The transfer model is `open-fpl-solver` (`dev/solver.py`, `solve_multi_pe
 - **Bank:** `bank[w] = bank[w−1] + sales − purchases`, and it cannot go negative.
 - **Selling:** the first sale of a current player uses their real selling price. If rebought and sold later, they sell at the
   buy price, so buying back earns no profit.
-- **Prices are fixed for the horizon.** Rises and falls are not predicted.
+- **Prices are fixed for the horizon.** Rises and falls are not predicted. Exception since §319: with the price option
+  (`--prices`, the Solver page's checkbox), first-week moves get money credits for tonight's predicted change
+  (`fpl_model/prices/tonight.py`, `price_terms.patch`); the bank still uses today's prices.
 - **Free transfers:** `next FT = FT − transfers + 1`, clamped to 1–5.
 - **Hits:** `hits ≥ transfers − FT`, costing 4 points each.
 - **Substitutions are not simulated.** Bench weights stand in for them: 0.03 for the bench keeper, then 0.21, 0.06 and 0.002.
