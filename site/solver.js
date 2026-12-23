@@ -406,14 +406,16 @@
   }
 
   // ── The plan ──────────────────────────────────────────────────────────────
-  // Fixtures for the cells' tooltips and double/blank marks, from Projections' data (keyed by name and club).
+  // Fixtures for the cells' tooltips and double/blank marks, from Projections' data (keyed by FPL id; by name
+  // and club for data exported before it carried ids, where namesakes such as "C. Palmer" don't match).
   let fixtures = null;
   function loadFixtures() {
     if (fixtures) return Promise.resolve(fixtures);
     return fetch("data/projections.json", { cache: "no-store" }).then((r) => r.json()).then((d) => {
-      fixtures = { rounds: d.meta.rounds, byKey: new Map(d.players.map((p) => [`${p.name}|${p.team}`, p])) };
+      fixtures = { rounds: d.meta.rounds, byId: new Map(d.players.filter((p) => p.id).map((p) => [p.id, p])),
+                   byKey: new Map(d.players.map((p) => [`${p.name}|${p.team}`, p])) };
       return fixtures;
-    }).catch(() => ({ rounds: [], byKey: new Map() }));
+    }).catch(() => ({ rounds: [], byId: new Map(), byKey: new Map() }));
   }
 
   async function showPlan(job) {
@@ -466,7 +468,7 @@
     const gws = plan.gws, weeks = plan.weeks, now = weeks[0];
     const span = gws.length > 1 ? `GW${gws[0]}–${gws[gws.length - 1]}` : `GW${gws[0]}`;
     const fix = (id, i) => {
-      const f = fixtures && fixtures.byKey.get(`${P(id).name}|${P(id).team}`);
+      const f = fixtures && (fixtures.byId.get(Number(id)) || fixtures.byKey.get(`${P(id).name}|${P(id).team}`));
       const j = f ? fixtures.rounds.indexOf(gws[i]) : -1;
       return j < 0 ? null : { count: f.fixtures[j], opponents: f.opponents[j] };
     };
