@@ -61,6 +61,7 @@ from fpl_model.forecast_horizon import (  # noqa: E402  (the pipeline's forecast
     TIME_DECAY,
 )
 from fpl_model.optimizer import (  # noqa: E402
+    alternatives,
     availability,
     cover,
     solve_modes,  # noqa: E402
@@ -80,7 +81,7 @@ COVER_PASSES = solve_modes.COVER_PASSES  # Fast solves at most before the final 
 COVER_OPTIONS = ("bench_weights_by_week", "vcap_weight_by_week", "lineup_bonus", "captain_bonus")
 PRICE_OPTIONS = ("transfer_in_bonus", "transfer_out_bonus")  # price_terms.patch
 PRICE_FILE = "price.json"
-NO_CONSTRAINTS = {"hold": [], "avoid": [], "hold_week": [], "avoid_week": [], "moves": [], "chips": dict(chip_rules.NO_CHIPS), "prices": False}
+NO_CONSTRAINTS = {"hold": [], "avoid": [], "hold_week": [], "avoid_week": [], "moves": [], "chips": dict(chip_rules.NO_CHIPS), "prices": False, "previous": []}
 
 # Every setting the brief fixes; the rest stays at upstream's comprehensive_settings.json.
 OVERRIDES = {
@@ -350,7 +351,7 @@ def progress(text):
     print(f"{solve_modes.PROGRESS} {text}", flush=True)
 
 
-def solve_with_cover(data, options, mode, projection, gws, on_solution=None):
+def solve_with_cover(data, options, mode, projection, gws, on_solution=None, exclude=()):
     """Fast passes until the plan's XI, bench and captain stop changing, then the chosen mode with the last terms.
 
     Returns (results, cover record for cover.json).
@@ -360,7 +361,7 @@ def solve_with_cover(data, options, mode, projection, gws, on_solution=None):
     passes, terms, shape = [], {}, None
     for k in range(COVER_PASSES):
         progress(f"Step 1 of 2: quick plans to see who may miss games ({k + 1} of up to {COVER_PASSES})")
-        solve_modes.install(solver, "fast")
+        solve_modes.install(solver, "fast", exclude=exclude)
         results = solver.solve_multi_period_fpl(data, {**fast, **terms})
         if not results:
             return results, None
@@ -372,7 +373,7 @@ def solve_with_cover(data, options, mode, projection, gws, on_solution=None):
             break
         shape = new_shape
     progress("Step 2 of 2: finding the best plan")
-    solve_modes.install(solver, mode)
+    solve_modes.install(solver, mode, exclude=exclude)
     final_options = {**options, **terms}
     if on_solution:
         final_options["on_solution"] = on_solution
@@ -417,7 +418,11 @@ def main():
     with open(_SOLVER / "comprehensive_settings.json") as f:
         options = {**json.load(f), **OVERRIDES, "horizon": len(gws), "xmin_lb": round(XMIN_LB_PER_GW * len(gws))}
     options.update(solve_modes.solver_options(args.mode))
-    solve_modes.install(solver, args.mode)
+    constraints["previous"] = alternatives.check_previous(constraints["previous"])
+    exclude = alternatives.exclusions(constraints, gws)
+    solve_modes.install(solver, args.mode, exclude=exclude)
+    if exclude:
+        print(f"Differs from {len(exclude)} earlier plan(s) in GW{exclude[0]['gw']}")
     print(f"Solve mode: {args.mode}" + (f" (measured: {solve_modes.MEASURED[args.mode]})" if args.mode in solve_modes.MEASURED else ""))
     if args.full_pool:
         options["ev_per_price_cutoff"] = 0
@@ -442,7 +447,7 @@ def main():
     prepared = time.monotonic()
     if use_cover:
         on_solution = options.pop("on_solution", None)
-        results, record = solve_with_cover(data, options, args.mode, projection, gws, on_solution)
+        results, record = solve_with_cover(data, options, args.mode, projection, gws, on_solution, exclude)
         if record:
             (out_dir / "cover.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
             run["cover_passes"] = len(record["passes"])

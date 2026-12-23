@@ -25,8 +25,8 @@ from pathlib import Path
 import pandas as pd
 
 from fpl_model import paths
+from fpl_model.optimizer import alternatives, cover
 from fpl_model.optimizer import chips as chip_rules
-from fpl_model.optimizer import cover
 from fpl_model.optimizer.render_plans_html import write_html
 
 _ROOT = paths.ROOT
@@ -346,6 +346,7 @@ def site_plan(plan, base, inputs, run, constraints):
                       if inputs.get("price") else None),
             "opening": {"bank": bank / 10, "fts": fts, "squad": sorted(held)},
             "constraints": {k: constraints.get(k, []) for k in ("hold", "avoid", "hold_week", "avoid_week", "moves")}, "chips": constraints["chips"],
+            "differs_in": dict(zip(("gw", "by"), alternatives.differs_in(constraints, gws), strict=True)),
             "weeks": weeks, "players": players}
 
 
@@ -366,7 +367,7 @@ def check_against_solver(plan, summary, inputs, chips, require_optimal=True):
 def read_constraints(folder):
     constraints_file = folder / "constraints.json"
     constraints = json.loads(constraints_file.read_text(encoding="utf-8")) if constraints_file.exists() else {}
-    return {"hold": [], "avoid": [], "hold_week": [], "avoid_week": [], "moves": [], **constraints, "chips": chip_rules.normalise(constraints.get("chips"))}
+    return {"hold": [], "avoid": [], "hold_week": [], "avoid_week": [], "moves": [], "previous": [], **constraints, "chips": chip_rules.normalise(constraints.get("chips"))}
 
 
 def main():
@@ -389,6 +390,8 @@ def main():
         n = summary["plan"]
         plans[n] = replay_plan(folder, n, inputs, chips)
         check_constraints(plans[n], constraints, inputs)
+        repeated = alternatives.repeats(plans[n]["weeks"], constraints, inputs["gws"])
+        assert not repeated, f"The new plan repeats plan {repeated[0]}"
         check_against_solver(plans[n], summary, inputs, chips, require_optimal=False)
         if mode == "deep" and summary["solve_status"] != "Optimal":
             plans[n]["unproven"] = {"status": summary["solve_status"], "gap": summary["mip_gap"]}

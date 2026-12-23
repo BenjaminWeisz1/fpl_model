@@ -5,7 +5,7 @@
 Routes:
     GET     /                     "ok" (a health check)
     GET     /api/solver/state     weeks, modes and players for the pickers, as site/server.py
-    POST    /api/solver/team      {"id": n} | {"json": text} -> the squad, as site/server.py (no team_data.json)
+    POST    /api/solver/team      {"id": n, "changes": {...}} -> the squad, as site/server.py (no team_data.json)
     POST    /api/solver/solve     one solve as one streamed response (below)
     OPTIONS any route             the CORS preflight
 
@@ -26,7 +26,7 @@ caps under Cloud Run's 60-minute request limit (SOLVER_RUN_LIMIT_S). Deep's own 
 a Deep plan still unproven then is kept and marked, as on the local site (§277). One solve per process at a time:
 a second one gets 429 here, as it does from Cloud Run when every solver container is busy.
 
-Request bodies (team IDs, pasted squads) are never logged, and nothing a solve prints goes to the service's log: it goes
+Request bodies (team IDs, squads) are never logged, and nothing a solve prints goes to the service's log: it goes
 only to the request's own stream. The log gets one line per solve (log_solve: mode, horizon, outcome, seconds). CORS allows only ALLOWED_ORIGINS. SOLVER_SERVICE_ROLE picks which routes the service
 answers, so one image serves both Cloud Run services: "solve" for the solver containers, "api" for the quick calls.
 """
@@ -187,7 +187,7 @@ def solve_stream(request, emit, steps=None, limit_s=None, keepalive_s=None, stat
                 return send("failed", message=f"Stopped at the time limit ({round(limit / 60)} minutes) before a "
                                               "checked plan was ready.")
             if code == run_optimizer.INFEASIBLE_EXIT and failure.startswith("The solve"):
-                return send("failed", message=solver_jobs.INFEASIBLE_MESSAGE)
+                return send("failed", message=solver_jobs.infeasible_message(constraints))
             if code != 0:
                 return send("failed", message=failure + solver_jobs.error_tail(lines))
         plan = json.loads((folder / "plan.json").read_text(encoding="utf-8"))

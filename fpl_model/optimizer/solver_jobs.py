@@ -25,8 +25,8 @@ from pathlib import Path
 
 from fpl_model import paths
 from fpl_model.forecast_horizon import HORIZON
+from fpl_model.optimizer import alternatives, run_optimizer, solve_modes, team_source
 from fpl_model.optimizer import chips as chip_rules
-from fpl_model.optimizer import run_optimizer, solve_modes, team_source
 
 _ROOT = paths.ROOT
 FOLDER = paths.OPTIMIZER / "site"
@@ -75,7 +75,9 @@ def page_state():
 
 
 def load_team(request, allow_file=True):
-    """{"id": n} | {"json": text} | {"file": true} -> the squad, a summary for the page, and the chip weeks open.
+    """{"id": n, "changes": {...}} | {"file": true} -> the squad, a summary for the page, and the chip weeks open.
+    changes (optional) is what FPL hides until the deadline: team_source.apply_changes, plus the chip already played,
+    which leaves that chip this week only and the others every week but this one.
     allow_file=False (the cloud service) refuses team_data.json, which only exists on the user's PC."""
     fpl = run_optimizer.fetch(f"{run_optimizer.BASE_URL}/bootstrap-static/")
     gws = run_optimizer.plan_weeks(fpl)
@@ -84,21 +86,24 @@ def load_team(request, allow_file=True):
             raise team_source.TeamError("An FPL team ID is a number (the one in your team's points-page URL).")
         team = team_source.team_from_id(int(request["id"]), run_optimizer.fetch)
         source = f"FPL team {int(request['id'])}, rebuilt from public data"
-    elif request.get("json"):
-        try:
-            team = json.loads(request["json"])
-        except json.JSONDecodeError as error:
-            raise team_source.TeamError(f"Not valid JSON: {error}") from error
-        team = team_source.check_shape(team)
-        source = "pasted JSON"
     elif request.get("file") and not allow_file:
-        raise team_source.TeamError("team_data.json is only available on the local site; give a team ID or paste JSON.")
+        raise team_source.TeamError("team_data.json is only available on the local site; give a team ID.")
     elif request.get("file"):
         team = json.loads(run_optimizer.TEAM_FILE.read_text(encoding="utf-8-sig"))
         run_optimizer.check_team_fresh(run_optimizer.team_saved_utc(), fpl["events"])
         source = f"team_data.json, saved {run_optimizer.team_saved_utc():%Y-%m-%d %H:%M} UTC"
     else:
-        raise team_source.TeamError("Give a team ID, paste JSON, or use team_data.json.")
+        raise team_source.TeamError("Give your FPL team ID.")
+    changes = request.get("changes") or {}
+    if changes:
+        team = team_source.apply_changes(team, changes, fpl)
+    chip = changes.get("chip")
+    chip_weeks = team_source.chip_weeks(team, fpl, gws)
+    chips_now = [c for c, weeks in chip_weeks.items() if gws[0] in weeks]
+    if chip:
+        if chip not in chips_now:
+            raise team_source.TeamError(f"The {chip_rules.LABELS[chip]} isn't available in GW{gws[0]}.")
+        chip_weeks = {c: [gws[0]] if c == chip else [w for w in weeks if w != gws[0]] for c, weeks in chip_weeks.items()}
     projection = run_optimizer.build_projection(fpl, gws)
     try:
         run_optimizer.check_team(team, fpl, projection)
@@ -114,11 +119,16 @@ def load_team(request, allow_file=True):
     transfers = team["transfers"]
     return {"team": team, "source": source, "squad": squad, "bank": transfers["bank"] / 10,
             "fts": max(0, transfers["limit"] - transfers["made"]), "made": transfers["made"],
-            "chip_weeks": team_source.chip_weeks(team, fpl, gws)}
+            "chip_weeks": chip_weeks, "chips_now": chips_now, "chip": chip, "warnings": team.get("warnings", [])}
 
 
 INFEASIBLE_MESSAGE = ("No plan satisfies these decisions. Check for a planned move that clashes with a hold, the budget, "
                       "the 3-per-club limit, or a player you don't own in that week.")
+
+
+def infeasible_message(constraints):
+    """Why no plan was found: for a request that asks for another plan, that none is left."""
+    return alternatives.none_left(constraints) if constraints.get("previous") else INFEASIBLE_MESSAGE
 
 
 def error_tail(lines, n=8):
@@ -144,7 +154,8 @@ def check_request(request):
     constraints = {"hold": request.get("hold", []), "avoid": request.get("avoid", []),
                    "hold_week": request.get("hold_week", []), "avoid_week": request.get("avoid_week", []),
                    "moves": request.get("moves", []), "chips": request.get("chips", {}),
-                   "prices": bool(request.get("prices", False))}
+                   "prices": bool(request.get("prices", False)),
+                   "previous": alternatives.check_previous(request.get("previous", []))}
     return mode, horizon, team, constraints
 
 
@@ -274,7 +285,7 @@ class Job:
         shutil.rmtree(FOLDER / "partial", ignore_errors=True)
         TEAM_FILE.write_text(json.dumps(team, indent=1), encoding="utf-8")
         CONSTRAINTS_FILE.write_text(json.dumps(constraints), encoding="utf-8")
-        threading.Thread(target=self._run, args=(mode, horizon), daemon=True).start()
+        threading.Thread(target=self._run, args=(mode, horizon, infeasible_message(constraints)), daemon=True).start()
         return None
 
     def _step(self, args, deadline):
@@ -290,7 +301,7 @@ class Job:
         finally:
             timer.cancel()
 
-    def _run(self, mode, horizon):
+    def _run(self, mode, horizon, infeasible=INFEASIBLE_MESSAGE):
         deadline = time.time() + solve_modes.time_limit(mode)
         try:
             code = self._step(["-m", "fpl_model.optimizer.run_optimizer", "--team", str(TEAM_FILE), "--horizon", str(horizon),
@@ -298,7 +309,7 @@ class Job:
             if self.state.get("stopped"):
                 return self._stopped()
             if code == run_optimizer.INFEASIBLE_EXIT:
-                return self._set(status="failed", finished=time.time(), message=INFEASIBLE_MESSAGE)
+                return self._set(status="failed", finished=time.time(), message=infeasible)
             if code != 0:
                 return self._failed("The solve failed: " + self._tail())
             self._set(progress="Checking the plan")

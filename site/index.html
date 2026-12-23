@@ -105,38 +105,49 @@
         <div class="s-help-head"><h2>How the planner works</h2><button class="link" id="s-help-close">close</button></div>
         <ol>
           <li><b>Your squad.</b> Enter your FPL team ID and press Load. The planner rebuilds your squad, bank and free transfers from FPL's
-            public pages. If FPL has given everyone extra free transfers, or you've already played a chip this week, paste your team's JSON instead.</li>
+            public pages. FPL hides transfers and chips until the deadline, so if you've already made some this week, add them under
+            <i>Changed anything this week?</i></li>
           <li><b>Plan.</b> <i>Weeks ahead</i> is how many gameweeks the plan covers; longer plans see more fixtures but take longer to
             solve. <i>Deep</i> finds the best plan the model can prove; <i>Fast</i> is a quick approximation.</li>
           <li><b>Chips</b> (optional). Pick the week for any chip you want to play. The planner never chooses a chip or its week itself.</li>
-          <li><b>Players</b> (optional). <i>Target / hold</i> forces a player into the plan, <i>Avoid / sell</i> keeps one out, for this week only or for
-            every week of the plan, and
+          <li><b>Players</b> (optional). <i>Target / hold</i> forces a player into the plan (every week, unless you switch it to this week),
+            <i>Avoid / sell</i> keeps one out (this week, unless you switch it to every week), and
             <i>Planned moves</i> fixes a transfer in a given week. Leave them empty to let the planner decide.</li>
           <li><b>Solve.</b> The bar at the bottom shows about how long it will take. You'll see this week's moves and line-up first,
-            then every week's squad.</li>
+            then every week's squad. <i>Suggest an alternative</i> then gives you another plan with different transfers this week.</li>
         </ol>
         <p class="note">Hover over or tap any <span class="s-tip-demo">i</span> for what a setting does.</p>
       </div>
       <div class="s-grid">
         <div class="controls s-card" id="s-squad-card">
           <h2 class="s-step-h"><span class="s-step">1</span>Your squad</h2>
-          <div class="group chips s-source">
-            <button class="chip" data-source="id">FPL team ID</button>
-            <button class="chip" data-source="json">Paste JSON</button>
-          </div>
           <div id="s-src-id" class="s-src">
             <input id="s-id" type="search" inputmode="numeric" placeholder="Team ID" aria-label="FPL team ID">
-            <button class="s-btn" data-load>Load</button>
-            <p class="note">Your team ID is the number in your FPL points page's address. The planner can't see extra free
-              transfers FPL gives everyone, or a chip already played this week: paste the JSON then.</p>
-          </div>
-          <div id="s-src-json" class="s-src" hidden>
-            <textarea id="s-json" rows="6" placeholder="JSON in team_data.json's format (FPL's my-team page)" aria-label="Team JSON"></textarea>
-            <button class="s-btn" data-load>Load</button>
+            <button class="s-btn" id="s-load">Load</button>
+            <p class="note">Your team ID is the number in your FPL points page's address.</p>
           </div>
           <div id="s-team-msg" class="s-notice" hidden></div>
           <div id="s-squad-wrap" hidden>
             <p id="s-squad-head" class="s-head"></p>
+            <details class="s-changes" id="s-changes">
+              <summary>Changed anything this week?</summary>
+              <p class="note">FPL hides transfers and chips until the deadline, so the planner can't see any you've made since the last one.
+                Add them here.</p>
+              <div class="s-field-l">Transfers already made <button class="link" id="s-add-made">+ add a transfer</button></div>
+              <div id="s-made"></div>
+              <div class="s-field">
+                <label class="s-field-l" for="s-chip-now">Chip already played</label>
+                <select id="s-chip-now"></select>
+              </div>
+              <div class="s-field">
+                <label class="s-field-l" for="s-bank">Bank now, £m <button type="button" class="s-tip" aria-label="About the bank"
+                  data-tip="Leave empty to have it worked out at today's prices. If a price has moved since you made a transfer, enter the bank FPL shows you."
+                  >i</button></label>
+                <input id="s-bank" type="search" inputmode="decimal" placeholder="worked out">
+              </div>
+              <button class="s-btn" id="s-apply">Update squad</button>
+              <div id="s-changes-msg" class="s-notice" hidden></div>
+            </details>
             <table id="s-squad" class="heat compact s-squad"></table>
           </div>
         </div>
@@ -172,7 +183,7 @@
           <div class="s-pair">
             <div>
               <div class="s-field-l">Target / hold <button type="button" class="s-tip" aria-label="About target / hold"
-                data-tip="Players the plan must include. This week: in your squad for the coming gameweek (bought now if you don't own them, kept now if you do); later weeks are free. Every week: in your squad in every week of the plan."
+                data-tip="Players the plan must include. Every week (the default): in your squad in every week of the plan. This week: in your squad for the coming gameweek (bought now if you don't own them, kept now if you do); later weeks are free."
                 >i</button></div>
               <div id="s-hold-pick"></div><div class="s-tags" id="s-hold"></div>
             </div>
@@ -212,6 +223,11 @@
         <div class="s-result-head">
           <h2 id="s-result-title"></h2>
           <span class="label" id="s-result-meta"></span>
+        </div>
+        <div class="group chips s-tabs" id="s-tabs" role="group" aria-label="Plans" hidden></div>
+        <div class="s-another" id="s-another-wrap" hidden>
+          <button class="s-btn" id="s-another">Suggest an alternative</button>
+          <span class="note" id="s-another-note"></span>
         </div>
         <div class="s-stats" id="s-stats"></div>
         <div class="controls s-card s-now" id="s-now"></div>

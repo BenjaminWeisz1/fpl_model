@@ -238,9 +238,9 @@ class ModeHighs(BaseHighs):
         self.setSolution(len(idx), idx, np.round(self._last[idx]))
         return len(idx)
 
-    def _gw_now_columns(self):
-        """{player: transfer_in column}, {player: [transfer-out columns]} for GW-now."""
-        next_gw = self._next_gw()
+    def _gw_now_columns(self, week=None):
+        """{player: transfer_in column}, {player: [transfer-out columns]} for a week (default GW-now)."""
+        next_gw = self._next_gw() if week is None else week
         tin, tout = {}, {}
         for i, n in enumerate(self._names()):
             if n.startswith(("transfer_in(", "tr_out_reg(", "tr_out_first(")) and _week(n) == next_gw:
@@ -252,9 +252,17 @@ class ModeHighs(BaseHighs):
         return tin, tout
 
     def add_exclusions(self, exclusions):
-        """The pinned solver's this_gw_transfer_in_out no-good row, once per earlier plan."""
-        tin, tout = self._gw_now_columns()
+        """One no-good row per earlier plan. {"in", "out"}: the pinned solver's this_gw_transfer_in_out row, for GW-now or
+        the entry's "gw". {"gw", "lineup"}: its this_gw_lineup row, at least one other starter (alternatives.py)."""
         for moves in exclusions:
+            if "lineup" in moves:
+                names = {f"lineup({p},{moves['gw']})" for p in moves["lineup"]}
+                idx = np.array([i for i, n in enumerate(self._names()) if n in names], dtype=np.int32)
+                self.addRow(-highspy.kHighsInf, len(names) - 1.0, len(idx), idx, np.ones(len(idx)))
+                continue
+            tin, tout = self._gw_now_columns(moves.get("gw"))
+            if not (set(moves["in"]) <= set(tin) and set(moves["out"]) <= set(tout)):
+                continue  # a player no longer in the pool: that plan can't come back
             ins, outs = set(moves["in"]), set(moves["out"])
             coef, rhs = {}, 1.0
             for player, col in tin.items():
@@ -411,8 +419,11 @@ def time_limit(mode):
     return min(limit, cap) if cap else limit
 
 
-def install(solver_module, mode=None, settings=None, cls=ModeHighs):
-    """Make the pinned solver build its model with `cls`, configured for `mode` (or explicit `settings`)."""
+def install(solver_module, mode=None, settings=None, cls=ModeHighs, exclude=()):
+    """Make the pinned solver build its model with `cls`, configured for `mode` (or explicit `settings`). exclude: earlier
+    plans the next one must differ from (add_exclusions entries)."""
     cls.settings = settings if settings is not None else MODES[mode]
+    if exclude:
+        cls.settings = {**cls.settings, "exclude_moves": list(exclude)}
     solver_module.highspy.Highs = cls
     return cls

@@ -1,5 +1,5 @@
 // Solver page (website_plan.md step 5, §228). Talks to site/server.py's /api/solver/* routes, which run
-// fpl_model/optimizer/solver_jobs.py: load a squad (FPL team ID, pasted JSON or team_data.json), pick the horizon, the
+// fpl_model/optimizer/solver_jobs.py: load a squad (FPL team ID, plus changes made this week), pick the horizon, the
 // solve mode and any fixed chip weeks or forced decisions, run one background solve, and draw the replay-checked plan
 // (plan.json, §282): the coming gameweek's moves and XI, then every week's squad as a heatmap.
 // On the public site (§283) build_public_site sets window.SOLVER_API = {api, solve}: the two Cloud Run services
@@ -30,11 +30,17 @@
 
   let state = null;       // /api/solver/state
   let loaded = null;      // /api/solver/team result
-  let source = ["id", "json"].includes(keep.get("solver.source")) ? keep.get("solver.source") : "id";
+  let base = [];          // the loaded squad's player ids before this week's changes
+  let made = [];          // transfers already made this week, {out, in}: FPL hides them until the deadline (§324)
+  let unsaved = false;    // changes entered but not yet applied to the squad
   const hold = [], avoid = [], moves = [];
-  const when = new Map();  // player id -> "week" (this week only, the default) or "every" (every planned week); §322
+  const when = new Map();  // player id -> "week" (this week only) or "every" (every planned week); §322
   let polling = null;
   let mode = null;        // the chosen solve mode
+  let request = null;     // the solve request behind the plans on screen; another plan repeats it (§325)
+  let plans = [];         // the plans made for it, {plan, finished}, in the order they were made
+  let showing = 0;        // the one on screen
+  let adding = false;     // the running solve is for another plan, so the ones already made stay on screen
   let drawn = null;       // the finished run whose plan is on screen ("started:status")
   let following = false;  // a run started, or seen running, since this page opened; the page opens blank otherwise
   let streaming = null;   // the cloud solve's AbortController while it runs
@@ -51,7 +57,7 @@
   }
 
   // ── Player picker (hold / avoid / moves) ──────────────────────────────────
-  function picker(placeholder, onPick, initial) {
+  function picker(placeholder, onPick, initial, offered = () => true) {
     const wrap = document.createElement("div");
     wrap.className = "s-pick";
     wrap.innerHTML = `<input type="search" placeholder="${esc(placeholder)}"><div class="s-list"></div>`;
@@ -61,7 +67,7 @@
     const owned = () => new Set(loaded ? loaded.squad.map((p) => p.id) : []);
     function draw() {
       const term = plain(input.value.trim()), mine = owned();
-      shown = state.players.filter((p) => !term || plain(`${p.name} ${p.team}`).includes(term));
+      shown = state.players.filter((p) => offered(p) && (!term || plain(`${p.name} ${p.team}`).includes(term)));
       shown.sort((a, b) => (mine.has(b.id) - mine.has(a.id)) || b.xp - a.xp);
       shown = shown.slice(0, 40);
       active = -1;
@@ -98,10 +104,10 @@
       `<button data-id="${id}" title="Remove" aria-label="Remove">×</button></span>`).join("")
       : `<span class="label">None</span>`;
   }
-  function addTo(ids, other, box, otherBox) {
+  function addTo(ids, other, box, otherBox, scope) {
     return (p, input) => {
       if (!p) return;
-      if (!ids.includes(p.id)) { ids.push(p.id); if (!other.includes(p.id)) when.set(p.id, "week"); }
+      if (!ids.includes(p.id)) { ids.push(p.id); when.set(p.id, scope); }
       if (other.includes(p.id)) other.splice(other.indexOf(p.id), 1);
       input.value = "";
       drawChosen(box, ids); drawChosen(otherBox, other);
@@ -129,39 +135,79 @@
   }
 
   // ── Squad ─────────────────────────────────────────────────────────────────
-  function drawSource() {
-    root.querySelectorAll("[data-source]").forEach((b) => b.classList.toggle("on", b.dataset.source === source));
-    $("s-src-id").hidden = source !== "id";
-    $("s-src-json").hidden = source !== "json";
+  // Rebuild the squad for a team ID, with the changes the user entered; true if it loaded.
+  async function fetchTeam(body, messageBox) {
+    notice(messageBox, "Loading…", "info");
+    try {
+      const result = await post("/api/solver/team", body);
+      if (!result.ok) { notice(messageBox, result.message); return false; }
+      loaded = result;
+    } catch (error) {
+      notice(messageBox, `Lost contact with the server: ${error.message}`);
+      return false;
+    }
+    notice(messageBox, "");
+    return true;
+  }
+
+  function squadReady() {
+    unsaved = false;
+    $("s-plan-card").classList.remove("s-locked");
+    notice("s-team-msg", (loaded.warnings || []).join("\n"), "warn");
+    drawSquad();
+    drawChips();
+    $("s-run").disabled = Boolean(streaming);
   }
 
   async function loadTeam() {
-    notice("s-team-msg", "Loading…", "info");
-    const body = source === "id" ? { id: $("s-id").value.trim() } : { json: $("s-json").value };
-    if (source === "id") keep.set("solver.id", body.id);
-    try {
-      const result = await post("/api/solver/team", body);
-      if (!result.ok) { notice("s-team-msg", result.message); return; }
-      loaded = result;
-      $("s-plan-card").classList.remove("s-locked");
-      notice("s-team-msg", "");
-      drawSquad();
-      drawChips();
-      $("s-run").disabled = false;
-    } catch (error) {
-      notice("s-team-msg", `Lost contact with the server: ${error.message}`);
-    }
+    const id = $("s-id").value.trim();
+    keep.set("solver.id", id);
+    if (!await fetchTeam({ id }, "s-team-msg")) return;
+    base = loaded.squad.map((p) => p.id);
+    made = [];
+    $("s-bank").value = "";
+    $("s-chip-now").innerHTML = `<option value="">none</option>` + state.chips.filter((c) => loaded.chips_now.includes(c.key))
+      .map((c) => `<option value="${c.key}">${esc(c.label)}</option>`).join("");
+    notice("s-changes-msg", "");
+    drawMade();
+    squadReady();
+  }
+
+  async function applyChanges() {
+    const text = $("s-bank").value.trim().replace(/^£/, "").replace(/m$/i, "").replace(",", ".");
+    if (text && !/^\d+(\.\d)?$/.test(text)) { notice("s-changes-msg", "Enter the bank in £m, like 1.5."); return false; }
+    if (made.some((m) => !m.out || !m.in)) { notice("s-changes-msg", "Each transfer needs a player out and a player in."); return false; }
+    const changes = { moves: made.map((m) => ({ ...m })), bank: text ? Math.round(Number(text) * 10) : null, chip: $("s-chip-now").value || null };
+    if (!await fetchTeam({ id: loaded.team.team_id, changes }, "s-changes-msg")) return false;
+    squadReady();
+    notice("s-changes-msg", "Squad updated.", "info");
+    return true;
+  }
+
+  function changed() { unsaved = true; notice("s-changes-msg", ""); }
+
+  function drawMade() {
+    $("s-made").replaceChildren(...made.map((move) => {
+      const row = document.createElement("div");
+      row.className = "s-move s-made";
+      const others = (key) => made.filter((m) => m !== move).map((m) => m[key]);
+      const side = (key, text, offered) => picker(text, (p, input) => { move[key] = p ? p.id : null; if (p) input.value = label(p); changed(); },
+        move[key] ? player(move[key]) : null, offered);
+      const position = (id) => (id ? player(id).pos : null);
+      const x = document.createElement("button");
+      x.className = "link"; x.textContent = "remove";
+      x.addEventListener("click", () => { made.splice(made.indexOf(move), 1); changed(); drawMade(); });
+      row.append(
+        side("out", "Player out", (p) => (base.includes(p.id) || others("in").includes(p.id)) && !(move.in && position(move.in) !== p.pos)),
+        side("in", "Player in", (p) => p.id !== move.out && !others("in").includes(p.id) && !(base.includes(p.id) && !others("out").includes(p.id)) && !(move.out && position(move.out) !== p.pos)), x);
+      return row;
+    }));
   }
 
   function drawSquad() {
     const s = loaded;
     $("s-squad-head").innerHTML = `<b>${esc(s.source)}</b> · ${s.fts} free transfer${s.fts === 1 ? "" : "s"}` +
-      (s.made ? ` (${s.made} already made this week)` : "") + ` · bank £${s.bank.toFixed(1)}m · ` +
-      `<button class="link" id="s-edit-json">edit as JSON</button>`;
-    $("s-edit-json").addEventListener("click", () => {
-      source = "json"; keep.set("solver.source", source); drawSource();
-      $("s-json").value = JSON.stringify(s.team, null, 1);
-    });
+      (s.made ? ` (${s.made} already made this week)` : "") + ` · bank £${s.bank.toFixed(1)}m`;
     $("s-squad").innerHTML = `<thead><tr><th class="left">Pos</th><th class="left">Player</th><th class="left">Team</th>` +
       `<th>Sell</th><th>Now</th><th>xP GW${state.gws[0]}–${state.gws[state.gws.length - 1]}</th></tr></thead><tbody>` +
       s.squad.map((p) => `<tr><td class="left">${p.pos}</td><td class="left">${esc(p.name)}</td><td class="left">${esc(p.team)}</td>` +
@@ -175,7 +221,10 @@
     const shown = new Set(weeks());
     $("s-chips").innerHTML = state.chips.map((c) => {
       const options = (open[c.key] || []).filter((w) => shown.has(w));
-      const old = $(`s-chip-${c.key}`) ? $(`s-chip-${c.key}`).value : "";
+      const played = loaded && loaded.chip === c.key;  // already played this week: fixed, not a choice
+      const select = $(`s-chip-${c.key}`);
+      const old = select && !select.dataset.played ? select.value : "";
+      if (played) return `<label>${esc(c.label)} <select id="s-chip-${c.key}" data-played="1" disabled><option value="${state.gws[0]}">GW${state.gws[0]} (played)</option></select></label>`;
       return `<label>${esc(c.label)} <select id="s-chip-${c.key}" ${options.length ? "" : "disabled"}>` +
         `<option value="">${options.length ? "none" : loaded ? "not available" : "load a squad"}</option>` +
         options.map((w) => `<option value="${w}" ${String(w) === old ? "selected" : ""}>GW${w}</option>`).join("") + `</select></label>`;
@@ -209,16 +258,34 @@
   // ── Run and progress ──────────────────────────────────────────────────────
   async function run() {
     notice("s-run-msg", "");
+    if (unsaved && !await applyChanges()) {
+      $("s-changes").open = true;
+      notice("s-run-msg", "This week's changes in step 1 couldn't be added to your squad: fix them there first.");
+      return;
+    }
     if (moves.some((m) => !m.out && !m.in)) { notice("s-run-msg", "Each planned move needs a transfer out or a transfer in."); return; }
     const chips = Object.fromEntries(state.chips.map((c) => [c.key, $(`s-chip-${c.key}`).value ? Number($(`s-chip-${c.key}`).value) : null]));
     const body = { team: loaded.team, horizon: Number($("s-horizon").value), mode, chips,
                    hold: hold.filter((id) => when.get(id) === "every"), hold_week: hold.filter((id) => when.get(id) !== "every"),
                    avoid: avoid.filter((id) => when.get(id) === "every"), avoid_week: avoid.filter((id) => when.get(id) !== "every"),
                    moves: moves.map((m) => ({ ...m })), prices: $("s-prices").checked };
+    request = body; plans = []; adding = false;
+    submit(body);
+  }
+
+  // One more plan for the same squad and settings, different from every plan already made (alternatives.py).
+  function another() {
+    if (!request || !plans.length) return;
+    adding = true;
+    notice("s-run-msg", "");
+    submit({ ...request, previous: plans.map(({ plan }) => plan.weeks.map((w) => ({ gw: w.gw, in: w.in, out: w.out, lineup: w.lineup }))) });
+  }
+
+  async function submit(body) {
     if (API) { runStream(body); return; }
     const result = await post("/api/solver/solve", body);
     if (!result.ok) { notice("s-run-msg", result.message); return; }
-    $("s-result").hidden = true;
+    $("s-result").hidden = !adding;
     drawn = null;
     following = true;
     poll();
@@ -246,7 +313,7 @@
     const m = state.modes.find((x) => x.name === body.mode);
     const job = { status: "running", mode: body.mode, horizon: body.horizon, started: Date.now() / 1000, elapsed_s: 0,
                   limit_s: m.limit_s, progress: "Connecting to the solver" };
-    $("s-result").hidden = true;
+    $("s-result").hidden = !adding;
     drawn = null;
     following = true;
     drawJob(job);
@@ -316,7 +383,7 @@
     const running = job.status === "running";
     if (running) following = true;
     if (!following) return;
-    $("s-run").disabled = running || !loaded;
+    $("s-run").disabled = $("s-another").disabled = running || !loaded;
     $("s-progress").hidden = job.status === "idle";
     if (job.status === "idle") return;
     const share = Math.min(1, (job.elapsed_s || 0) / job.limit_s);
@@ -335,7 +402,7 @@
     notice("s-run-msg", job.status === "failed" ? job.message : "", job.left || job.busy ? "info" : "error");
     const key = `${job.started}:${job.status}`;
     if (kept && drawn !== key) { drawn = key; showPlan(job); }
-    else if (running) $("s-result").hidden = true;
+    else if (running && !adding) $("s-result").hidden = true;
   }
 
   // ── The plan ──────────────────────────────────────────────────────────────
@@ -363,8 +430,30 @@
       notice("s-run-msg", `The plan could not be read: ${error.message}`);
       return;
     }
-    drawPlan(plan, job);
+    if (!adding) plans = [];
+    plans.push({ plan, finished: job.finished });
+    showNumber(plans.length - 1);
     $("s-result").hidden = false;
+  }
+
+  const points = (plan) => sum(plan.weeks.map((w) => w.xp));
+
+  function showNumber(i) {
+    showing = i;
+    const { plan, finished } = plans[i], where = plan.differs_in;
+    drawPlan(plan, { finished });
+    $("s-tabs").hidden = plans.length < 2;
+    $("s-tabs").innerHTML = plans.map((p, k) => {
+      const d = points(p.plan) - points(plans[0].plan);
+      return `<button type="button" class="chip${k === i ? " on" : ""}" data-plan="${k}" aria-pressed="${k === i}">Plan ${k + 1} ` +
+        `<small>${points(p.plan).toFixed(1)} pts${k ? ` (${signed(d)})` : ""}</small></button>`;
+    }).join("");
+    $("s-another-wrap").hidden = !request || !where;
+    if (where) {
+      $("s-another-note").textContent = `Same squad and settings as Plan 1, but ` +
+        (where.by === "lineup" ? `a different GW${where.gw} starting XI` : `different GW${where.gw} transfers`) +
+        ` from every plan so far. Takes about as long as the first.`;
+    }
   }
 
   const POS_NAMES = { G: "Goalkeepers", D: "Defenders", M: "Midfielders", F: "Forwards" };
@@ -382,9 +471,9 @@
       return j < 0 ? null : { count: f.fixtures[j], opponents: f.opponents[j] };
     };
 
-    $("s-result-title").textContent = `Plan for ${span}`;
+    $("s-result-title").textContent = plans.length > 1 ? `Plan ${showing + 1} for ${span}` : `Plan for ${span}`;
     const quality = plan.mode === "deep"
-      ? (plan.proven ? "proven best" : `not proven best: stopped at its time limit, within ${(plan.gap * 100).toFixed(2)}%`)
+      ? (plan.proven ? (showing ? "proven best of the plans left" : "proven best") : `not proven best: stopped at its time limit, within ${(plan.gap * 100).toFixed(2)}%`)
       : "an approximation";
     $("s-result-meta").textContent = `${modeName(plan.mode)} · ${quality} · checked by replay` +
       (job.finished ? ` · ${new Date(job.finished * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "");
@@ -605,18 +694,18 @@
     mode = state.modes.some((m) => m.name === keep.get("solver.mode")) ? keep.get("solver.mode") : state.default_mode;
     $("s-mode").innerHTML = state.modes.map((m) => `<button class="chip" role="radio" data-mode="${m.name}">${esc(modeName(m.name))}</button>`).join("");
     $("s-id").value = keep.get("solver.id") || "";
-    root.querySelectorAll("[data-source]").forEach((b) => b.addEventListener("click", () => {
-      source = b.dataset.source; keep.set("solver.source", source); drawSource();
-    }));
-    root.querySelectorAll("[data-load]").forEach((b) => b.addEventListener("click", loadTeam));
+    $("s-load").addEventListener("click", loadTeam);
+    $("s-add-made").addEventListener("click", () => { made.push({ out: null, in: null }); changed(); drawMade(); });
+    for (const id of ["s-bank", "s-chip-now"]) $(id).addEventListener("input", changed);
+    $("s-apply").addEventListener("click", applyChanges);
     $("s-id").addEventListener("keydown", (e) => { if (e.key === "Enter") loadTeam(); });
     $("s-horizon").addEventListener("change", () => { drawChips(); drawMoves(); drawEstimate(); });
     $("s-mode").addEventListener("click", (e) => {
       const b = e.target.closest("[data-mode]");
       if (b) { mode = b.dataset.mode; keep.set("solver.mode", mode); drawMode(); }
     });
-    $("s-hold-pick").append(picker("Add a player to target or hold", addTo(hold, avoid, $("s-hold"), $("s-avoid"))));
-    $("s-avoid-pick").append(picker("Add a player to avoid or sell", addTo(avoid, hold, $("s-avoid"), $("s-hold"))));
+    $("s-hold-pick").append(picker("Add a player to target or hold", addTo(hold, avoid, $("s-hold"), $("s-avoid"), "every")));
+    $("s-avoid-pick").append(picker("Add a player to avoid or sell", addTo(avoid, hold, $("s-avoid"), $("s-hold"), "week")));
     for (const [box, ids] of [[$("s-hold"), hold], [$("s-avoid"), avoid]]) {
       box.addEventListener("click", (e) => {
         const scope = e.target.closest("[data-when]");
@@ -628,12 +717,17 @@
     }
     $("s-add-move").addEventListener("click", () => { moves.push({ gw: weeks()[0], out: null, in: null }); drawMoves(); });
     $("s-run").addEventListener("click", run);
+    $("s-another").addEventListener("click", another);
+    $("s-tabs").addEventListener("click", (e) => {
+      const b = e.target.closest("[data-plan]");
+      if (b) showNumber(Number(b.dataset.plan));
+    });
     // Until a squad is loaded the Plan card is greyed out; a click anywhere on it points to step 1 (§323).
     $("s-plan-card").addEventListener("click", () => {
       if (loaded) return;
       const card = $("s-squad-card");
       card.scrollIntoView({ behavior: "smooth", block: "center" });
-      (source === "id" ? $("s-id") : $("s-json")).focus({ preventScroll: true });
+      $("s-id").focus({ preventScroll: true });
       card.classList.remove("s-flash"); void card.offsetWidth; card.classList.add("s-flash");
     });
     if (API) {
@@ -645,7 +739,7 @@
     }
     tips(); help();
     $("s-cancel").addEventListener("click", () => (API ? streaming && streaming.abort() : post("/api/solver/cancel", {}).then(poll)));
-    drawSource(); drawChips(); drawMode(); drawMoves();
+    drawChips(); drawMode(); drawMoves();
     drawChosen($("s-hold"), hold); drawChosen($("s-avoid"), avoid);
     if (!API) poll();  // a solve may already be running (e.g. after a page reload); a finished one is not shown
   }

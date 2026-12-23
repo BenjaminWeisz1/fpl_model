@@ -12,7 +12,8 @@ TYPES = [1] * 2 + [2] * 5 + [3] * 5 + [4] * 3  # players 1-15, then 16-20 as spa
 def world(next_gw=5, transfers=(), chips=(), charged=None, first_bank=None):
     """A team that picked players 1-15 at 50 (start price) each in GW1 (bank 250), then made `transfers`
     ((gw, out, in, out_cost, in_cost), ...)."""
-    elements = [{"id": i, "element_type": TYPES[i - 1] if i <= 15 else 3, "now_cost": 52, "cost_change_start": 2}
+    elements = [{"id": i, "element_type": TYPES[i - 1] if i <= 15 else 3, "now_cost": 52, "cost_change_start": 2,
+                 "team": i, "web_name": f"P{i}"}
                 for i in range(1, 21)]
     static = {"elements": elements, "events": [{"id": g, "is_next": g == next_gw} for g in range(1, 39)],
               "chips": [{"name": n, "number": 1, "start_event": 1 if n in ("bboost", "3xc") else 2, "stop_event": 19}
@@ -62,12 +63,13 @@ class TestTeamFromId(unittest.TestCase):
         self.assertEqual(team["transfers"]["limit"], 2)
         self.assertTrue({16, 17, 18} <= {p["element"] for p in team["picks"]})
 
-    def test_hit_mismatch_is_an_error(self):
+    def test_hit_mismatch_uses_what_fpl_charged_and_warns(self):
         fetch = world(transfers=[(2, 8, 16, 52, 45), (3, 9, 17, 52, 60), (3, 10, 18, 52, 50)], charged={3: 4})
         team_source.team_from_id(7, fetch)  # 4 points charged: the rule agrees
-        with self.assertRaises(TeamError):
-            team_source.team_from_id(7, world(transfers=[(2, 8, 16, 52, 45), (3, 9, 17, 52, 60), (3, 10, 18, 52, 50)],
-                                              charged={3: 0}))
+        team = team_source.team_from_id(7, world(transfers=[(2, 8, 16, 52, 45), (3, 9, 17, 52, 60), (3, 10, 18, 52, 50)],
+                                                 charged={3: 0}))
+        self.assertEqual(len(team["warnings"]), 1)
+        self.assertEqual(team["transfers"]["limit"], 2)  # at least 2 held in GW3, both used -> 1 for GW4, 2 for GW5
 
     def test_free_hit_moves_revert_and_keep_fts(self):
         team = team_source.team_from_id(7, world(next_gw=6, transfers=[(4, 8, 16, 52, 45)], chips=[("freehit", 4)]))
@@ -82,22 +84,71 @@ class TestTeamFromId(unittest.TestCase):
         self.assertIn(16, {p["element"] for p in team["picks"]})
         self.assertEqual(team["transfers"]["bank"], 257)
 
-    def test_first_week_bank_mismatch_is_an_error(self):
-        with self.assertRaises(TeamError):
-            team_source.team_from_id(7, world(first_bank=240))
+    def test_late_first_squad_uses_the_prices_of_its_first_gameweek(self):
+        """Prices had moved before the first squad was picked: 15 players at 51, bank 235."""
+        def fetch(url, price=51):
+            if "element-summary" in url:
+                return {"history": [{"round": 1, "value": price}, {"round": 2, "value": 99}]}
+            response = world(first_bank=235)(url)
+            if "/event/4/picks/" in url:
+                response["entry_history"]["bank"] = 235
+            return response
+        team = team_source.team_from_id(7, fetch)
+        self.assertEqual((team["picks"][0]["purchase_price"], team["transfers"]["bank"], team["warnings"]), (51, 235, []))
+        estimated = team_source.team_from_id(7, lambda url: fetch(url, 50))  # doesn't add up to what the squad cost
+        self.assertEqual((estimated["transfers"]["bank"], len(estimated["warnings"])), (235, 1))
 
     def test_free_transfers_cap(self):
         self.assertEqual(team_source.free_transfers({}, 1, 12, set()), 5)
 
 
-class TestShapeAndJobs(unittest.TestCase):
-    def test_check_shape(self):
-        good = {"picks": [{"element": i, "purchase_price": 50, "selling_price": 50} for i in range(15)],
-                "transfers": {"bank": 0, "limit": 1, "made": 0}}
-        self.assertEqual(team_source.check_shape(good)["chips"], [])
-        with self.assertRaises(TeamError):
-            team_source.check_shape({"picks": good["picks"][:14], "transfers": good["transfers"]})
+class TestApplyChanges(unittest.TestCase):
+    def setUp(self):
+        fetch = world()
+        self.static = fetch(f"{BASE_URL}/bootstrap-static/")
+        self.team = team_source.team_from_id(7, fetch)  # bank 250, 4 free transfers, every selling price 51, price 52
 
+    def apply(self, **changes):
+        return team_source.apply_changes(self.team, changes, self.static)
+
+    def test_a_transfer_changes_squad_bank_and_count(self):
+        team = self.apply(moves=[{"out": 8, "in": 16}])
+        self.assertEqual(team["transfers"], {"bank": 250 + 51 - 52, "limit": 4, "made": 1})
+        picks = {p["element"]: p for p in team["picks"]}
+        self.assertNotIn(8, picks)
+        self.assertEqual((picks[16]["purchase_price"], picks[16]["selling_price"], len(picks)), (52, 52, 15))
+        self.assertEqual(self.team["transfers"]["made"], 0)  # the loaded team is untouched
+
+    def test_a_chain_of_transfers(self):
+        team = self.apply(moves=[{"out": 8, "in": 16}, {"out": 16, "in": 17}])
+        self.assertEqual(team["transfers"], {"bank": 249, "limit": 4, "made": 2})
+
+    def test_an_entered_bank_wins(self):
+        team = self.apply(moves=[{"out": 8, "in": 16}], bank=3)
+        self.assertEqual(team["transfers"], {"bank": 3, "limit": 4, "made": 1})
+
+    def test_changes_that_cannot_be_right(self):
+        for changes in ({"moves": [{"out": 16, "in": 17}]}, {"moves": [{"out": 8, "in": 9}]}, {"moves": [{"out": 1, "in": 16}]},
+                        {"moves": [{"out": 8, "in": None}]}, {"bank": -1}, {"chip": "nope"},
+                        {"chip": "fh", "moves": [{"out": 8, "in": 16}]}):
+            with self.subTest(changes), self.assertRaises(TeamError):
+                self.apply(**changes)
+
+    def test_overspending_needs_the_real_bank(self):
+        self.team["transfers"]["bank"] = 0
+        with self.assertRaises(TeamError):
+            self.apply(moves=[{"out": 8, "in": 16}])
+        self.assertEqual(self.apply(moves=[{"out": 8, "in": 16}], bank=0)["transfers"]["bank"], 0)
+
+    def test_club_limit(self):
+        for e in self.static["elements"]:
+            if e["id"] in (1, 2, 3, 16):
+                e["team"] = 1
+        with self.assertRaises(TeamError):
+            self.apply(moves=[{"out": 8, "in": 16}])
+
+
+class TestJobs(unittest.TestCase):
     def test_error_message_is_the_python_error(self):
         job = solver_jobs.Job()
         job.state = {"lines": ["Traceback (most recent call last):", '  File "x.py"', "ValueError: Free Hit in GW25 is outside."]}

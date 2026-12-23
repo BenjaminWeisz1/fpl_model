@@ -5,8 +5,9 @@
 Serves the static pages, plus the Solver page's API (§228), which runs solves through
 fpl_model/optimizer/solver_jobs.py (one at a time, in the background):
     GET  /api/solver/state   weeks, modes, players for the pickers, the last result
-    POST /api/solver/team    {"id": n} | {"json": text} | {"file": true} -> the squad, rebuilt or checked
-    POST /api/solver/solve   squad, horizon, mode, chips, hold / avoid / moves -> starts the job
+    POST /api/solver/team    {"id": n, "changes": {...}} | {"file": true} -> the squad, rebuilt or checked
+    POST /api/solver/solve   squad, horizon, mode, chips, hold / avoid / moves, and for another plan the
+                             previous ones -> starts the job
     GET  /api/solver/job     the job's status and progress (polled)
     GET  /api/solver/plan    the replay-checked plan the page draws (plan.json)
     POST /api/solver/cancel
