@@ -14,6 +14,7 @@
     <a href="#teams" data-view="teams"><span class="off-phone">Team ratings</span><span class="on-phone">Teams</span></a>
     <a href="#fixtures" data-view="fixtures">Fixtures</a>
     <a href="#solver" data-view="solver">Solver</a>
+    <a href="#planner" data-view="planner">Planner</a>
   </nav>
 
   <main>
@@ -96,25 +97,25 @@
     <section id="view-solver" class="view">
       <div class="s-top">
         <div>
-          <h1 class="s-title">Transfer planner</h1>
+          <h1 class="s-title">Transfer solver</h1>
           <p class="s-intro">Load your squad, choose how far ahead to plan, then solve. The plan says which transfers to make each week.</p>
         </div>
-        <button class="s-help-btn" id="s-help-btn" aria-expanded="false" aria-controls="s-help" title="How the planner works">?</button>
+        <button class="s-help-btn" id="s-help-btn" aria-expanded="false" aria-controls="s-help" title="How the solver works">?</button>
       </div>
       <div class="s-help" id="s-help" hidden>
-        <div class="s-help-head"><h2>How the planner works</h2><button class="link" id="s-help-close">close</button></div>
+        <div class="s-help-head"><h2>How the solver works</h2><button class="link" id="s-help-close">close</button></div>
         <ol>
-          <li><b>Your squad.</b> Enter your FPL team ID and press Load. The planner rebuilds your squad, bank and free transfers from FPL's
+          <li><b>Your squad.</b> Enter your FPL team ID and press Load. The solver rebuilds your squad, bank and free transfers from FPL's
             public pages. FPL hides transfers and chips until the deadline, so if you've already made some this week, add them under
             <i>Changed anything this week?</i></li>
           <li><b>Plan.</b> <i>Weeks ahead</i> is how many gameweeks the plan covers; longer plans see more fixtures but take longer to
             solve. <i>Deep</i> finds the best plan the model can prove; <i>Fast</i> is a quick approximation.</li>
-          <li><b>Chips</b> (optional). Pick the week for any chip you want to play. The planner never chooses a chip or its week itself.</li>
+          <li><b>Chips</b> (optional). Pick the week for any chip you want to play. The solver never chooses a chip or its week itself.</li>
           <li><b>Players</b> (optional). <i>Target / hold</i> forces a player into the plan (every week, unless you switch it to this week),
             <i>Avoid / sell</i> keeps one out (this week, unless you switch it to every week), and
-            <i>Planned moves</i> fixes a transfer in a given week. Leave them empty to let the planner decide.</li>
-          <li><b>Solve.</b> The bar at the bottom shows about how long it will take. You'll see this week's moves and line-up first,
-            then every week's squad. <i>Suggest an alternative</i> then gives you another plan with different transfers this week.</li>
+            <i>Planned moves</i> fixes a transfer in a given week. Leave them empty to let the solver decide.</li>
+          <li><b>Solve.</b> The bar at the bottom shows about how long it will take. You'll see each week's transfers;
+            <i>View in planner</i> shows your team and line-up week by week. <i>Suggest an alternative</i> then gives you another plan with different transfers this week.</li>
         </ol>
         <p class="note">Hover over or tap any <span class="s-tip-demo">i</span> for what a setting does.</p>
       </div>
@@ -131,7 +132,7 @@
             <p id="s-squad-head" class="s-head"></p>
             <details class="s-changes" id="s-changes">
               <summary>Changed anything this week?</summary>
-              <p class="note">FPL hides transfers and chips until the deadline, so the planner can't see any you've made since the last one.
+              <p class="note">FPL hides transfers and chips until the deadline, so the solver can't see any you've made since the last one.
                 Add them here.</p>
               <div class="s-field-l">Transfers already made <button class="link" id="s-add-made">+ add a transfer</button></div>
               <div id="s-made"></div>
@@ -175,7 +176,7 @@
 
           <h2 class="s-step-h"><span class="s-step">3</span>Chips <span class="s-opt-l">optional</span>
             <button type="button" class="s-tip" aria-label="About chips"
-              data-tip="Choose a week for any chip you want to play and the plan is built around it. The planner never picks a chip or its week by itself; leave them on none to plan without chips."
+              data-tip="Choose a week for any chip you want to play and the plan is built around it. The solver never picks a chip or its week by itself; leave them on none to plan without chips."
               >i</button></h2>
           <div class="s-chipgrid" id="s-chips"></div>
 
@@ -195,7 +196,7 @@
             </div>
           </div>
           <div class="s-field-l">Planned moves <button type="button" class="s-tip" aria-label="About planned moves"
-            data-tip="A transfer you've already decided on, in a given week: who goes out, who comes in, or both. The planner fits everything else around it."
+            data-tip="A transfer you've already decided on, in a given week: who goes out, who comes in, or both. The solver fits everything else around it."
             >i</button> <button class="link" id="s-add-move">+ add a move</button></div>
           <div id="s-moves"></div>
 
@@ -223,6 +224,7 @@
         <div class="s-result-head">
           <h2 id="s-result-title"></h2>
           <span class="label" id="s-result-meta"></span>
+          <button class="s-btn primary s-to-planner" id="s-planner">View in planner</button>
         </div>
         <div class="group chips s-tabs" id="s-tabs" role="group" aria-label="Plans" hidden></div>
         <div class="s-another" id="s-another-wrap" hidden>
@@ -233,17 +235,85 @@
         <div class="controls s-card s-now" id="s-now"></div>
         <h2>Transfers, week by week</h2>
         <div class="s-timeline" id="s-timeline"></div>
-        <h2>Squad, week by week</h2>
-        <p class="note s-legend">Coloured cells start, on the same colour scale as Projections (every player's projected points); grey cells are on the
-          bench. <b>C</b> captain (counts twice), <b>V</b> vice. A green edge marks a player bought that week, a red edge
-          the last week before the player is sold.</p>
-        <div class="table-wrap"><table id="s-plan" class="heat compact s-plan"></table></div>
       </div>
+    </section>
+
+    <section id="view-planner" class="view">
+      <div class="pl-page">
+        <div class="pl-top">
+          <h1 class="s-title">Planner</h1>
+          <span class="pl-team" id="pl-team"></span>
+        </div>
+        <div class="controls s-card" id="pl-load-card">
+          <p class="pl-intro">See your best team for each of the coming gameweeks. Enter your FPL team ID to start.</p>
+          <div class="s-src">
+            <input id="pl-id" type="search" inputmode="numeric" placeholder="Team ID" aria-label="FPL team ID">
+            <button class="s-btn" id="pl-load">Load</button>
+            <p class="note">Your team ID is the number in your FPL points page's address.</p>
+          </div>
+          <div id="pl-msg" class="s-notice" role="status" hidden></div>
+        </div>
+        <div id="pl-warning" class="s-notice warn" hidden></div>
+        <div id="pl-board" hidden>
+         <div class="pl-left">
+          <div class="pl-views" id="pl-views" role="group" aria-label="Team or plan"></div>
+          <div class="pl-bar">
+            <div class="pl-gw">
+              <button type="button" class="pl-arrow" id="pl-prev" aria-label="Previous gameweek"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+              <div class="pl-gw-name" aria-live="polite"><h2 id="pl-gw"></h2><span class="label" id="pl-deadline"></span></div>
+              <button type="button" class="pl-arrow" id="pl-next" aria-label="Next gameweek"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
+            </div>
+            <div class="pl-weeks" id="pl-weeks" role="group" aria-label="Gameweek"></div>
+            <div class="pl-stats" id="pl-stats"></div>
+            <div class="pl-moves" id="pl-moves"></div>
+            <div class="pl-problems" id="pl-problems" role="status" hidden></div>
+          </div>
+          <div class="pl-pitch" id="pl-pitch"></div>
+          <div class="pl-bench" id="pl-bench"></div>
+          <div class="pl-foot">
+            <p class="note" id="pl-hint" role="status"></p>
+          </div>
+          <div class="pl-foot" id="pl-changes" hidden>
+            <p id="pl-sum"></p>
+            <div class="pl-resets">
+              <button type="button" class="s-btn" id="pl-reset">Reset this week</button>
+              <button type="button" class="s-btn" id="pl-reset-all">Reset all weeks</button>
+            </div>
+          </div>
+         </div>
+         <aside class="pl-side" id="pl-side" aria-label="Players to buy" hidden></aside>
+        </div>
+      </div>
+      <div class="pl-tip" id="pl-tip" hidden></div>
+      <dialog class="pl-market" id="pl-market" aria-labelledby="pl-market-title">
+       <div class="pl-market-body" id="pl-market-body">
+        <div class="pl-market-head">
+          <h2 id="pl-market-title"></h2>
+          <button type="button" class="pl-close" id="pl-market-close" aria-label="Close">×</button>
+          <p id="pl-market-money"></p>
+          <div class="pl-market-pos" id="pl-market-pos" role="group" aria-label="Position"></div>
+          <input type="search" id="pl-market-find" placeholder="Player or team" aria-label="Find a player or team">
+          <label><input type="checkbox" id="pl-market-afford" checked> Only players I can afford</label>
+        </div>
+        <div class="pl-market-list">
+          <table>
+            <thead><tr><th class="left">Player</th><th>Price</th><th><button type="button" data-order="week" id="pl-market-week"></button></th>
+              <th><button type="button" data-order="total" id="pl-market-total"></button></th></tr></thead>
+            <tbody id="pl-market-rows"></tbody>
+          </table>
+          <p class="note" id="pl-market-note"></p>
+        </div>
+       </div>
+      </dialog>
     </section>
   </main>
 
   <script src="heatmap.js"></script>
   <script src="app.js"></script>
+  <script src="lineup.js"></script>
+  <script src="transfers.js"></script>
+  <script src="kits.js"></script>
+  <script src="planner.js"></script>
   <script src="solver.js"></script>
 </body>
 </html>
