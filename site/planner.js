@@ -124,7 +124,8 @@ window.Planner = (function () {
       return `<div class="pl-card gone${options ? " faded" : incoming !== null ? buyState(week, id) : ""}"><button type="button" class="pl-main" data-replace="${id}" data-id="${id}" ` +
         `aria-label="${esc(p.name)} taken out: choose a replacement" ${options || (incoming !== null && buyState(week, id) === " faded") ? "disabled" : ""}>` + (slot ? `<span class="pl-slot">${slot}</span>` : "") +
         `<span class="pl-shirt">${Kits.svg(p.team, p.pos)}<b class="pl-plus">+</b></span><span class="pl-box"><span class="pl-name">${esc(p.name)}</span>` +
-        `<span class="pl-value"><b>Replace</b><span>sold £${money(p.sell ?? p.now)}</span></span></span></button></div>`;
+        `<span class="pl-value"><b>Replace</b></span></span></button>` +
+        `<button type="button" class="pl-restore" data-undo="${id}" aria-label="Restore ${esc(p.name)}" ${options ? "disabled" : ""}>Restore</button></div>`;
     }
     const more = projection(p);
     const minutes = more && more.minutes[j] !== null ? Math.round(more.minutes[j]) : 0;
@@ -164,7 +165,7 @@ window.Planner = (function () {
 
   function movesText(week) {
     const name = (id) => esc(week.player(id).name);
-    const undo = (out) => `<button type="button" class="pl-undo" data-undo="${out}" aria-label="Undo: keep ${name(out)}" title="Undo">×</button>`;
+    const undo = (out) => `<button type="button" class="pl-undo" data-undo="${out}" aria-label="Undo: restore ${name(out)}" title="Restore ${name(out)}">×</button>`;
     const open = week.open.map((out) => `<span class="pl-move"><span class="down">${name(out)}</span> → ` +
       `<button type="button" class="link" data-replace="${out}">choose a player</button>${undo(out)}</span>`).join("");
     if (week.chip === "fh") {
@@ -296,7 +297,7 @@ window.Planner = (function () {
       openMarket(bought ? bought.out : id);
       return bought ? bought.out : id;
     }
-    if (undo) { transfer((moves) => Transfers.undo(moves, id)); return id; }
+    if (undo) { leaving = incoming = null; transfer((moves) => Transfers.undo(moves, id)); return id; }
     if (sub) swapping = id;
     else change(Lineup.giveArmband(current(), id, armband));
     draw();
@@ -351,7 +352,7 @@ window.Planner = (function () {
     $("pl-market-money").innerHTML = !out ? `<b>${spend < 0 ? "−" : ""}£${money(Math.abs(spend) / 10)}</b> in the bank. Choose a player here or on the pitch.`
       : `<b>£${money(Math.max(0, spend) / 10)}</b> to spend` + (week.open.length > 1 ? ` on ${week.open.length} players` : "") +
         (spend < 0 ? ` <span class="down">(£${money(-spend / 10)} over budget)</span>` : "") +
-        ` · <button type="button" class="link" id="pl-market-keep">${open ? `keep ${esc(out.name)}` : "cancel"}</button>`;
+        ` · <button type="button" class="link" id="pl-market-keep">${open ? `restore ${esc(out.name)}` : "cancel"}</button>`;
     $("pl-market-pos").hidden = Boolean(out);
     $("pl-market-pos").innerHTML = [["", "All"], ...Object.entries(SLOT)].map(([pos, text]) =>
       `<button type="button" class="chip${pos === position ? " on" : ""}" data-pos="${pos}" aria-pressed="${pos === position}">${text}</button>`).join("");
@@ -537,6 +538,8 @@ window.Planner = (function () {
   for (const event of ["mouseover", "focusin"]) $("view-planner").addEventListener(event, showTip);
   document.addEventListener("click", (e) => {
     if (e.target.closest("dialog, #pl-side")) return;
+    const undo = e.target.closest(".pl-undo, .pl-restore");
+    if (undo) { focusPlayer(choose(undo)); hideTip(); return; }
     const main = e.target.closest(".pl-main");
     if (incoming !== null) {
       if (main) { const by = incoming; replace(Number(main.dataset.id), by); if (e.detail === 0) { focusPlayer(by); hideTip(); } return; }
@@ -544,14 +547,13 @@ window.Planner = (function () {
       draw();
       if (!e.target.closest("[data-swap]")) return;
     }
-    if (sideList() && leaving !== null && !e.target.closest(".pl-menu, [data-replace], .pl-undo") && (!main || Number(main.dataset.id) === leaving)) {
+    if (sideList() && leaving !== null && !e.target.closest(".pl-menu, [data-replace]") && (!main || Number(main.dataset.id) === leaving)) {
       leaving = null;  // the same player again, or anywhere else, cancels
       draw();
       if (!e.target.closest("[data-swap]")) return;
     }
-    const gone = e.target.closest("[data-replace]"), undo = e.target.closest(".pl-undo");
+    const gone = e.target.closest("[data-replace]");
     if (gone && !gone.disabled) { swapping = null; openMarket(Number(gone.dataset.replace)); return; }
-    if (undo) { focusPlayer(choose(undo)); hideTip(); return; }
     const choice = e.target.closest(".pl-menu button");
     if (choice) {
       const id = choose(choice);

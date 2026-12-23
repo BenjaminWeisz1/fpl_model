@@ -442,6 +442,10 @@ table.heat tr:hover td.name { background: #f0f2f6; }
 .pl-card.gone .pl-kit { opacity: .3; filter: grayscale(1); }
 .pl-card.gone .pl-name { color: var(--muted); text-decoration: line-through; }
 .pl-card.gone .pl-value { background: #fdf1ef; color: #a32a1d; }
+.pl-card.gone .pl-box { border-radius: 6px 6px 0 0; }
+.pl-restore { display: block; position: relative; width: 100%; padding: 3px 0; border: none; border-radius: 0 0 6px 6px; background: var(--accent); color: #fff;
+              font: 600 13px/1.3 system-ui, "Segoe UI", sans-serif; cursor: pointer; }
+.pl-restore:not(:disabled):hover { filter: brightness(1.5); }
 .pl-plus { position: absolute; inset: 0; margin: auto; width: 28px; height: 28px; border-radius: 50%; background: #fff; color: #a32a1d; font-size: 22px; line-height: 27px; text-align: center; }
 .pl-market { width: min(560px, calc(100vw - 16px)); max-width: none; height: min(720px, calc(100dvh - 24px)); max-height: none; padding: 0; border: none; border-radius: 8px;
              color: var(--text); background: var(--panel); box-shadow: 0 8px 40px rgba(0, 0, 0, .4); }
