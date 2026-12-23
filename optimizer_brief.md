@@ -5,14 +5,19 @@ since is listed under Task; the code (`run_optimizer.py`, `solve_modes.py`, `rep
 
 ## Task
 
-**Since GW11 (2026-11-10, §215) the horizon is 10 gameweeks**, set by `scripts/forecast_horizon.py`, and `xmin_lb`
+**Since GW11 (2026-11-10, §215) the horizon is 10 gameweeks**, set by `fpl_model/forecast_horizon.py`, and `xmin_lb`
 is 37.5 per gameweek (375). Later changes, newest last:
 - **One plan per solve since 2026-12-11 (§282):** modes Fast and Deep (the default); "3 plans", `num_iterations` 3 and
-  the alternatives cut below are history (the cut still exists in `solve_modes` for a possible 1/2/3-plan choice).
+  the alternatives cut below are history; alternatives are now separate solves ("Alternatives" below in this list).
 - **Deep:** gap 0, `secs` 2400 since 2026-12-22 (§320; 1800 before), cover terms since §297. Fast: gap 0.05%, 60 s,
   transfers in the first 4 weeks only.
 - **Forced decisions (§322):** `hold` / `avoid` = every planned week, `hold_week` / `avoid_week` = the first week only,
   owned or not (solver `locked`, `banned`, `locked_next_gw`, `banned_next_gw`).
+- **Alternatives (§325):** the Solver page can ask for another plan after a solve. The request's `previous` lists the plans
+  already made; the new plan must differ from each in the coming gameweek's transfers (in the first week without a
+  planned move; in the starting XI on a Free Hit). `alternatives.py` holds the rule and `replay_plans.py` checks it.
+- **This week's changes (§324):** a squad loaded by team ID can carry transfers already made, a chip already played and the
+  bank (`team_source.apply_changes`), which FPL hides until the deadline. Free transfers are worked out, never entered.
 - **Price option (§319):** see "Prices are fixed" below.
 
 The text below is the original GW9 brief.
@@ -66,7 +71,7 @@ The second-half chips start at GW20, outside the horizon. No chips are used in a
 
 ### Chip rules for fixed chip weeks (2026/27; written 2026-11-10 for the website's solver, §226)
 The user fixes the weeks; the solver never picks a chip or a week (`chip_limits` stay 0 for every chip not fixed).
-Implemented in `scripts/optimizer/chips.py` and checked independently by `replay_plans.py`.
+Implemented in `fpl_model/optimizer/chips.py` and checked independently by `replay_plans.py`.
 
 - **Windows** (from `bootstrap-static` `chips`, read at run time): first set Wildcard and Free Hit GW2–19, Bench Boost and
   Triple Captain GW1–19; second set all four GW20–38. First-half chips don't carry over. A chip is available in a week

@@ -4,8 +4,8 @@ Goal (user request 2026-12-21): the Solver page gets a checkbox "take tonight's 
 below). Its chances use an interim rule on FPL's own projected progress until about three weeks of hourly log exist to
 fit them on; FPL keeps no history of progress, so we log it ourselves.
 
-Status 2026-12-22: both loggers running (the Windows task since 2026-12-21; the Cloud Run job deployed 2026-12-22
-06:28 UTC, its first two runs wrote snapshots, so FPL answers Google's servers); the Solver option is live on the
+Status 2026-12-23: both loggers running (the Windows task since 2026-12-21; the Cloud Run job deployed 2026-12-22
+06:28 UTC, every hourly run from 07:05 UTC that day to 07:05 UTC on 2026-12-23 wrote a snapshot, none failed); the Solver option is live on the
 public site.
 
 ## The log
