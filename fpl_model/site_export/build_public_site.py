@@ -26,7 +26,7 @@ from fpl_model.site_export import deadlines
 
 OUT = paths.DATA / "site_public"
 ASSETS = ["style.css", "heatmap.js", "app.js"]
-SOLVER_ASSETS = ["lineup.js", "kits.js", "planner.js", "solver.js"]
+SOLVER_ASSETS = ["lineup.js", "transfers.js", "kits.js", "planner.js", "solver.js"]
 SOLVER_API_FILE = paths.CLOUD / "solver_api.json"
 
 # (label, pattern) pairs; each must match exactly once in index.html.

@@ -3,8 +3,6 @@
 "use strict";
 
 const Lineup = (() => {
-  const MAX_FREE_TRANSFERS = 5;
-
   // squad: [{id, pos}]; points(id) is a player's projection that week. chip: "bb", "tc" or nothing.
   // The highest-scoring legal eleven, its best player captain and second best vice, and the bench: the goalkeeper,
   // then the others by points. Points count the captain twice (three times on a Triple Captain).
@@ -63,9 +61,13 @@ const Lineup = (() => {
     return { captain: id === captain ? vice : captain, vice: id };
   }
 
-  // Free transfers in the week after one with no transfers. A Wildcard or Free Hit week adds none.
-  const nextFreeTransfers = (fts, chip) => (chip === "wc" || chip === "fh" ? fts : Math.min(MAX_FREE_TRANSFERS, fts + 1));
+  // A line-up the user chose, after transfers: each newcomer takes the place of a player of his position who left.
+  function fit({ lineup, bench }, squad, posOf) {
+    const coming = squad.filter((id) => !lineup.includes(id) && !bench.includes(id));
+    const place = (id) => (squad.includes(id) ? id : coming.splice(coming.findIndex((x) => posOf(x) === posOf(id)), 1)[0]);
+    return { lineup: lineup.map(place), bench: bench.map(place) };
+  }
 
-  return { best, partners, swap, armbands, giveArmband, nextFreeTransfers };
+  return { best, partners, swap, armbands, giveArmband, fit };
 })();
 if (typeof module !== "undefined") module.exports = Lineup;

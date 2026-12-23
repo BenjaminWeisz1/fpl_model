@@ -255,32 +255,63 @@
         </div>
         <div id="pl-warning" class="s-notice warn" hidden></div>
         <div id="pl-board" hidden>
+         <div class="pl-left">
           <div class="pl-views" id="pl-views" role="group" aria-label="Team or plan"></div>
           <div class="pl-bar">
             <div class="pl-gw">
-              <button type="button" class="pl-arrow" id="pl-prev" aria-label="Previous gameweek">‹</button>
-              <div aria-live="polite"><h2 id="pl-gw"></h2><span class="label" id="pl-deadline"></span></div>
-              <button type="button" class="pl-arrow" id="pl-next" aria-label="Next gameweek">›</button>
+              <button type="button" class="pl-arrow" id="pl-prev" aria-label="Previous gameweek"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
+              <div class="pl-gw-name" aria-live="polite"><h2 id="pl-gw"></h2><span class="label" id="pl-deadline"></span></div>
+              <button type="button" class="pl-arrow" id="pl-next" aria-label="Next gameweek"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
             </div>
             <div class="pl-weeks" id="pl-weeks" role="group" aria-label="Gameweek"></div>
             <div class="pl-stats" id="pl-stats"></div>
             <div class="pl-moves" id="pl-moves"></div>
+            <div class="pl-problems" id="pl-problems" role="status" hidden></div>
           </div>
           <div class="pl-pitch" id="pl-pitch"></div>
           <div class="pl-bench" id="pl-bench"></div>
           <div class="pl-foot">
             <p class="note" id="pl-hint" role="status"></p>
-            <button type="button" class="s-btn" id="pl-reset" hidden>Reset line-up</button>
           </div>
+          <div class="pl-foot" id="pl-changes" hidden>
+            <p id="pl-sum"></p>
+            <div class="pl-resets">
+              <button type="button" class="s-btn" id="pl-reset">Reset this week</button>
+              <button type="button" class="s-btn" id="pl-reset-all">Reset all weeks</button>
+            </div>
+          </div>
+         </div>
+         <aside class="pl-side" id="pl-side" aria-label="Players to buy" hidden></aside>
         </div>
       </div>
       <div class="pl-tip" id="pl-tip" hidden></div>
+      <dialog class="pl-market" id="pl-market" aria-labelledby="pl-market-title">
+       <div class="pl-market-body" id="pl-market-body">
+        <div class="pl-market-head">
+          <h2 id="pl-market-title"></h2>
+          <button type="button" class="pl-close" id="pl-market-close" aria-label="Close">×</button>
+          <p id="pl-market-money"></p>
+          <div class="pl-market-pos" id="pl-market-pos" role="group" aria-label="Position"></div>
+          <input type="search" id="pl-market-find" placeholder="Player or team" aria-label="Find a player or team">
+          <label><input type="checkbox" id="pl-market-afford" checked> Only players I can afford</label>
+        </div>
+        <div class="pl-market-list">
+          <table>
+            <thead><tr><th class="left">Player</th><th>Price</th><th><button type="button" data-order="week" id="pl-market-week"></button></th>
+              <th><button type="button" data-order="total" id="pl-market-total"></button></th></tr></thead>
+            <tbody id="pl-market-rows"></tbody>
+          </table>
+          <p class="note" id="pl-market-note"></p>
+        </div>
+       </div>
+      </dialog>
     </section>
   </main>
 
   <script src="heatmap.js"></script>
   <script src="app.js"></script>
   <script src="lineup.js"></script>
+  <script src="transfers.js"></script>
   <script src="kits.js"></script>
   <script src="planner.js"></script>
   <script src="solver.js"></script>

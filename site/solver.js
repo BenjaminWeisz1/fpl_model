@@ -12,7 +12,6 @@
   const root = document.getElementById("view-solver");
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const plain = (s) => s.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
   const two = (n) => String(Math.floor(n)).padStart(2, "0");
   const clock = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}:${two((s % 3600) / 60)}` : `${Math.floor(s / 60)}`) + `:${two(s % 60)}`;
   const keep = {
@@ -592,6 +591,7 @@
       return false;
     }
     if (state.error) { root.innerHTML = `<p class="note">The solver can't start: ${esc(state.error)}</p>`; return false; }
+    window.Planner.setPlayers(state.players);
     // Projections made before a deadline keep serving after it, for the weeks they still cover (run_optimizer.plan_weeks).
     if (state.projected_from && state.projected_from < state.gws[0]) {
       root.insertAdjacentHTML("afterbegin", `<p class="note">These projections were made before the GW${state.projected_from} ` +

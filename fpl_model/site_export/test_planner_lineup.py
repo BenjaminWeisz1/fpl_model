@@ -88,6 +88,8 @@ def test_choosing_an_armband():
     assert out == [[3, 2], [2, 1], [1, 3], [2, 1]]
 
 
-def test_free_transfers():
-    assert run("console.log(JSON.stringify([Lineup.nextFreeTransfers(0), Lineup.nextFreeTransfers(5), "
-               "Lineup.nextFreeTransfers(2, 'wc'), Lineup.nextFreeTransfers(2, 'fh'), Lineup.nextFreeTransfers(2, 'bb')]))") == [1, 5, 2, 2, 3]
+def test_a_chosen_line_up_after_transfers():
+    """Newcomers take the places of the players of their position who left, on the pitch or the bench."""
+    out = run("const pos = (id) => 'GDMF'[Math.floor(id / 10)];\n"
+              "console.log(JSON.stringify(Lineup.fit({lineup: [1, 11, 12, 21, 31], bench: [2, 13, 22]}, [1, 2, 11, 14, 13, 23, 22, 31], pos)))")
+    assert out == {"lineup": [1, 11, 14, 23, 31], "bench": [2, 13, 22]}

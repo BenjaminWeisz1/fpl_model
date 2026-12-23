@@ -11,7 +11,7 @@ def test_strip_solver_removes_every_solver_piece():
     html = (paths.SITE / "index.html").read_text(encoding="utf-8")
     out = strip_solver(html)
     assert "solver" not in out.lower() and "planner" not in out.lower()
-    assert "lineup.js" not in out and "kits.js" not in out
+    assert "lineup.js" not in out and "transfers.js" not in out and "kits.js" not in out
     assert 'id="view-fixtures"' in out and '<script src="app.js"></script>' in out
 
 
