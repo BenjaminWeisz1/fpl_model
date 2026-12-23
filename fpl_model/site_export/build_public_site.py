@@ -11,7 +11,8 @@ deployment, served at https://benjamins-fpl-model.pages.dev/ (or `npx wrangler p
 The Solver tab is kept when the Solver is on Google Cloud Run (§283): tools/deploy_solver.py writes the two services'
 addresses and how many solves can run at once to data/cloud/solver_api.json, and this build puts them in the page as
 window.SOLVER_API, which solver.js
-calls instead of site/server.py. Without that file, or with --no-solver, the Solver tab, section and script are removed,
+calls instead of site/server.py. Without that file, or with --no-solver, the Solver and Planner tabs (the Planner loads
+teams through the same services), sections and scripts are removed,
 and the build fails loudly if index.html no longer has the pieces it removes, so a layout change can't ship them
 silently.
 """
@@ -25,14 +26,16 @@ from fpl_model.site_export import deadlines
 
 OUT = paths.DATA / "site_public"
 ASSETS = ["style.css", "heatmap.js", "app.js"]
-SOLVER_ASSET = "solver.js"
+SOLVER_ASSETS = ["lineup.js", "kits.js", "planner.js", "solver.js"]
 SOLVER_API_FILE = paths.CLOUD / "solver_api.json"
 
 # (label, pattern) pairs; each must match exactly once in index.html.
 SOLVER_PARTS = [
     ("navbar link", re.compile(r'[ \t]*<a href="#solver"[^>]*>Solver</a>\n')),
     ("view section", re.compile(r'[ \t]*<section id="view-solver".*?</section>\n', re.S)),
-    ("script tag", re.compile(r'[ \t]*<script src="solver\.js"></script>\n')),
+    ("Planner navbar link", re.compile(r'[ \t]*<a href="#planner"[^>]*>Planner</a>\n')),
+    ("Planner view section", re.compile(r'[ \t]*<section id="view-planner".*?</section>\n', re.S)),
+    *((f"script tag ({name})", re.compile(rf'[ \t]*<script src="{re.escape(name)}"></script>\n')) for name in SOLVER_ASSETS),
 ]
 SOLVER_SCRIPT = re.compile(r'([ \t]*)<script src="solver\.js"></script>\n')
 
@@ -46,7 +49,7 @@ ROBOTS = "User-agent: *\nDisallow: /\n"
 
 
 def strip_solver(html):
-    """Return index.html without the Solver tab, section and script."""
+    """Return index.html without the Solver and Planner tabs, sections and scripts."""
     for label, pattern in SOLVER_PARTS:
         html, n = pattern.subn("", html)
         if n != 1:
@@ -86,7 +89,7 @@ def main(argv=None):
     if not data_files:
         raise SystemExit("site/data has no JSON: run `python run_site_export.py --no-serve` first")
     api = None if "--no-solver" in argv else solver_api()
-    assets = ASSETS + ([SOLVER_ASSET] if api else [])
+    assets = ASSETS + (SOLVER_ASSETS if api else [])
     # Overwrite in place: the repo sits in OneDrive, which locks a just-emptied folder while it syncs, so
     # deleting the tree fails (WinError 5). Only files left over from an earlier build are removed.
     (OUT / "data").mkdir(parents=True, exist_ok=True)

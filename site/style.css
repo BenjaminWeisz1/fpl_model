@@ -175,19 +175,6 @@ table.s-squad th { cursor: default; }
 .s-side .label { padding-left: 30px; }
 .s-arrow { color: var(--muted); font-size: 20px; }
 .s-delta { font-size: 18px; font-weight: 700; text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.s-xi-head { display: flex; justify-content: space-between; align-items: baseline; margin: 6px 0 4px; font-weight: 600; }
-.s-xi { display: grid; gap: 6px; }
-.s-line { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; }
-.s-benchline { justify-content: flex-start; align-items: center; border-top: 1px dashed var(--line); padding-top: 8px; margin-top: 2px; }
-.s-benchline .label { margin-right: 4px; }
-.s-p { display: inline-flex; align-items: baseline; gap: 5px; background: var(--chip); border: 1px solid var(--line); border-radius: 14px;
-       padding: 3px 10px; font-size: 14px; white-space: nowrap; }
-.s-p.bench { background: #fff; color: var(--muted); }
-.s-pts { color: var(--muted); font-variant-numeric: tabular-nums; font-size: 13px; }
-.s-cv { display: inline-block; font-size: 10px; line-height: 14px; min-width: 14px; text-align: center; border-radius: 7px;
-        background: var(--accent); color: #fff; padding: 0 3px; margin-left: 3px; vertical-align: 1px; }
-.s-legend { margin-top: 4px; }
-
 /* Transfers, week by week: one card per week, in order */
 .s-timeline { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; margin: 6px 0 16px; }
 .s-wk { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; padding: 8px 12px 10px; display: flex; flex-direction: column; gap: 4px; }
@@ -207,23 +194,6 @@ table.s-squad th { cursor: default; }
 .s-wk-foot { margin-top: auto; padding-top: 4px; }
 @media (max-width: 640px) { .s-timeline { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; } }
 
-/* The plan table: position groups, starters coloured, bench grey, edges where bought and sold */
-table.s-plan th { cursor: default; }
-table.s-plan .s-th-chip { display: block; font-size: 10px; font-weight: 700; color: var(--accent); }
-table.s-plan tr.s-group td { background: #e9ebf0; color: var(--muted); font-size: 12px; font-weight: 700; text-transform: uppercase;
-                             letter-spacing: .04em; padding: 3px 8px; }
-table.s-plan tr.s-group td.name { background: #e9ebf0; }
-table.s-plan td.name .nm { display: block; }
-table.s-plan td.name .sub { display: block; font-size: 11px; color: var(--muted); line-height: 1.2; }
-table.s-plan td.s-off { background: repeating-linear-gradient(135deg, #fff 0 6px, #f4f5f8 6px 7px); }
-table.s-plan td.s-bench { background: #eef0f3; color: var(--muted); }
-table.s-plan td.s-buy { box-shadow: inset 3px 0 0 var(--up); }
-table.s-plan td.s-sell { box-shadow: inset -3px 0 0 var(--down); }
-table.s-plan td.s-buy.s-sell { box-shadow: inset 3px 0 0 var(--up), inset -3px 0 0 var(--down); }
-table.s-plan td .s-cv { margin-left: 4px; }
-table.s-plan tfoot td { border-top: 2px solid var(--line); background: var(--panel); }
-table.s-plan tfoot td.name { background: var(--panel); }
-table.s-plan td.total.up, table.s-plan td.total.down { font-weight: 700; }
 @media (max-width: 640px) {
   .s-stats { grid-template-columns: 1fr 1fr 1fr; gap: 6px; }
   .s-stat { padding: 8px; }
@@ -232,7 +202,6 @@ table.s-plan td.total.up, table.s-plan td.total.down { font-weight: 700; }
   .s-move-row .s-arrow { display: none; }
   .s-move-row .s-delta { grid-column: 2; grid-row: 1 / span 2; }
   .s-side { font-size: 15px; }
-  .s-p { font-size: 13px; padding: 2px 8px; }
 }
 
 /* Larger table text (user, 2026-11-11: easier to read) */
@@ -388,3 +357,101 @@ table.heat tr:hover td.name { background: #f0f2f6; }
 .s-tabs { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .s-tabs[hidden], .s-another[hidden] { display: none; }
 .s-another { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin-bottom: 14px; }
+.s-btn.s-to-planner { margin-left: auto; font-size: 16px; padding: 7px 20px; }
+
+/* Planner: the team week by week on a pitch */
+.pl-page { max-width: 820px; margin: 0 auto; font-size: 16px; }
+.pl-page .label, .pl-page .note { font-size: 14px; }
+.pl-page button.chip { font-size: 15px; padding: 5px 14px; border-radius: 16px; }
+.pl-page button.link { font-size: 14px; }
+.pl-page input[type=search] { font-size: 16px; height: 38px; }
+.pl-page [hidden] { display: none; }
+.pl-page button:focus-visible { outline: 3px solid #00a35a; outline-offset: 2px; }
+.pl-top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 16px; margin: 4px 0 12px; }
+.pl-team { font-size: 14px; color: var(--muted); }
+.pl-intro { margin: 0 0 4px; }
+.pl-views { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 12px; }
+.pl-bar { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; margin-bottom: 12px; overflow: hidden; }
+.pl-gw { display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; text-align: center; }
+.pl-gw h2 { margin: 0; font-size: 21px; }
+.pl-arrow { flex: none; width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--accent); background: #fff; color: var(--accent);
+            font: 24px/1 system-ui, sans-serif; cursor: pointer; }
+.pl-arrow:disabled { opacity: .3; cursor: default; }
+.pl-weeks { display: flex; justify-content: center; gap: 4px; padding: 0 14px 10px; }
+.pl-weeks button { flex: 1 1 0; max-width: 58px; position: relative; font: inherit; font-size: 14px; padding: 5px 0; background: #fff;
+                   border: 1px solid var(--line); border-radius: 6px; color: var(--text); cursor: pointer; }
+.pl-weeks button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
+.pl-weeks button.moves::after { content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: #1fa35b; }
+.pl-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line); background: #fbfbfd; text-align: center; }
+.pl-stats div { padding: 8px 4px; min-height: 77px; }
+.pl-stats div + div { border-left: 1px solid var(--line); }
+.pl-stats b { display: block; font-size: 21px; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.pl-stats span { display: block; font-size: 13px; line-height: 1.3; color: var(--muted); }
+.pl-moves { display: flex; flex-wrap: wrap; gap: 4px 18px; padding: 9px 14px; border-top: 1px solid var(--line); }
+.pl-pitch { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 14px 8px 20px; overflow: hidden;
+            border-radius: 8px 8px 0 0; background: repeating-linear-gradient(#3f9b69 0 76px, #459f6f 76px 152px); }
+.pl-lines { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pl-lines path { fill: none; stroke: rgba(255, 255, 255, .5); stroke-width: 2; vector-effect: non-scaling-stroke; }
+.pl-row { position: relative; display: flex; align-items: flex-start; justify-content: center; gap: clamp(3px, 1.6vw, 16px); }
+.pl-card { position: relative; flex: 0 1 118px; min-width: 0; }
+.pl-main { display: block; width: 100%; padding: 0; border: none; border-radius: 6px; background: none; color: var(--text); font: inherit;
+           text-align: center; cursor: pointer; }
+/* Substitutions: the arrows start one; the player leaving is red, those he can swap with green, the rest faded */
+.pl-swap { position: absolute; top: -4px; left: calc(50% - 50px); width: 34px; height: 34px; padding: 5px; border: none; background: none; cursor: pointer; }
+.pl-swap.low { top: 16px; }
+.pl-swap svg { display: block; width: 24px; height: 24px; padding: 3px; border-radius: 50%; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .35); }
+.pl-swap path { fill: none; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.pl-swap .on { stroke: var(--up); }
+.pl-swap .off { stroke: var(--down); }
+.pl-swap:not(:disabled):hover svg { background: #ffe9a8; }
+.pl-card.faded { opacity: .35; }
+.pl-card.faded button { cursor: default; }
+.pl-card.leaving .pl-box { box-shadow: 0 0 0 4px #d3202a; }
+.pl-card.option .pl-box { box-shadow: 0 0 0 4px #00ff85; }
+.pl-bench .pl-card.option .pl-box { box-shadow: 0 0 0 4px #14a05a; }
+
+.pl-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 44px; }
+.pl-foot .s-btn { flex: none; }
+.pl-shirt { display: block; position: relative; width: 62px; margin: 0 auto -3px; }
+.pl-kit { display: block; width: 100%; filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .35)); }
+.pl-badge { position: absolute; top: 0; right: -9px; min-width: 22px; height: 22px; padding: 0 2px; border-radius: 11px; border: 2px solid #fff;
+            background: var(--accent); color: #fff; font: 700 12px/18px system-ui, sans-serif; }
+.pl-badge.vice { background: #fff; color: var(--accent); border-color: var(--accent); }
+.pl-box { display: block; position: relative; overflow: hidden; border-radius: 6px; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, .28); }
+.pl-card.new .pl-box { box-shadow: 0 0 0 3px #00ff85; }
+.pl-name { display: block; padding: 3px 4px; font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pl-value { display: block; padding: 2px 2px 4px; }
+.pl-value b { display: block; font-size: 17px; line-height: 1.2; font-variant-numeric: tabular-nums; }
+.pl-value span { display: block; font-size: 12px; line-height: 1.25; white-space: nowrap; }
+.pl-bench { padding: 8px; background: #e3e7ec; border: 1px solid var(--line); border-top: none; border-radius: 0 0 8px 8px; }
+.pl-bench .note { margin: 4px; text-align: center; }
+.pl-slot { display: block; margin-bottom: 2px; font-size: 12px; font-weight: 700; color: #525b6e; }
+.pl-tip { position: absolute; z-index: 20; padding: 8px 12px; border-radius: 6px; background: #1d2330; color: #fff; font-size: 14px;
+          pointer-events: none; box-shadow: 0 4px 16px rgba(0, 0, 0, .25); }
+.pl-tip[hidden] { display: none; }
+.pl-tip.menu { pointer-events: auto; padding: 10px 12px; }
+.pl-tip.menu span { opacity: .85; margin-left: 4px; }
+.pl-menu { display: flex; gap: 6px; margin-top: 8px; }
+.pl-menu button { min-height: 38px; padding: 4px 12px; border: 1px solid #fff; border-radius: 6px; background: #fff; color: var(--accent);
+                  font: 600 14px/1.2 system-ui, "Segoe UI", sans-serif; cursor: pointer; }
+.pl-menu button:hover { background: #ffe9a8; }
+.pl-menu button:disabled { background: none; color: #fff; opacity: .6; cursor: default; }
+.pl-menu button:focus-visible { outline: 3px solid #00ff85; outline-offset: 2px; }
+@media (max-width: 640px) {
+  .navbar a { padding: 12px 7px; }
+  .s-btn.s-to-planner { margin-left: 0; width: 100%; }
+  .pl-page { font-size: 15px; }
+  .pl-gw { padding: 8px; }
+  .pl-weeks { gap: 3px; padding: 0 6px 8px; }
+  .pl-weeks button { font-size: 13px; padding: 7px 0; }
+  .pl-stats span { font-size: 12px; }
+  .pl-pitch { gap: 8px; padding: 8px 3px 14px; }
+  .pl-bench { padding: 6px 2px; }
+  .pl-shirt { width: 46px; }
+  .pl-swap { left: calc(50% - 36px); }
+  .pl-swap svg { width: 21px; height: 21px; }
+  .pl-name { font-size: 12px; padding: 2px; }
+  .pl-row.five .pl-name, .pl-bench .pl-name { font-size: 11px; letter-spacing: -.03em; padding: 3px 0; }
+  .pl-value b { font-size: 15px; }
+  .pl-value span { font-size: 11px; }
+}
