@@ -1,7 +1,8 @@
 // Solver page (website_plan.md step 5, §228). Talks to site/server.py's /api/solver/* routes, which run
 // fpl_model/optimizer/solver_jobs.py: load a squad (FPL team ID, plus changes made this week), pick the horizon, the
 // solve mode and any fixed chip weeks or forced decisions, run one background solve, and draw the replay-checked plan
-// (plan.json, §282): the coming gameweek's moves and XI, then every week's squad as a heatmap.
+// (plan.json, §282): the coming gameweek's moves, then each week's transfers. The team week by week is on the Planner
+// page (planner.js), which gets the loaded squad and the plans from here.
 // On the public site (§283) build_public_site sets window.SOLVER_API = {api, solve}: the two Cloud Run services
 // (fpl_model/optimizer/cloud_service.py). A solve there is one streamed request (NDJSON events) instead of a background
 // job and polling; closing it (Cancel, or leaving the page) stops the solve.
@@ -116,7 +117,7 @@
 
   function drawMoves() {
     const box = $("s-moves");
-    if (!moves.length) { box.innerHTML = `<span class="label">None: the planner chooses every transfer.</span>`; return; }
+    if (!moves.length) { box.innerHTML = `<span class="label">None: the solver chooses every transfer.</span>`; return; }
     box.replaceChildren(...moves.map((move) => {
       const row = document.createElement("div");
       row.className = "s-move";
@@ -157,12 +158,14 @@
     drawSquad();
     drawChips();
     $("s-run").disabled = Boolean(streaming);
+    window.Planner.setTeam(loaded, state.gws);
   }
 
-  async function loadTeam() {
-    const id = $("s-id").value.trim();
+  // The Planner page loads teams through here too, with its own message box; returns whether the team loaded.
+  async function loadTeam(id, messageBox) {
+    if (!await fetchTeam({ id }, messageBox)) return false;
+    $("s-id").value = id;
     keep.set("solver.id", id);
-    if (!await fetchTeam({ id }, "s-team-msg")) return;
     base = loaded.squad.map((p) => p.id);
     made = [];
     $("s-bank").value = "";
@@ -171,7 +174,9 @@
     notice("s-changes-msg", "");
     drawMade();
     squadReady();
+    return true;
   }
+  const loadFromBox = () => loadTeam($("s-id").value.trim(), "s-team-msg");
 
   async function applyChanges() {
     const text = $("s-bank").value.trim().replace(/^£/, "").replace(/m$/i, "").replace(",", ".");
@@ -406,23 +411,11 @@
   }
 
   // ── The plan ──────────────────────────────────────────────────────────────
-  // Fixtures for the cells' tooltips and double/blank marks, from Projections' data (keyed by name and club).
-  let fixtures = null;
-  function loadFixtures() {
-    if (fixtures) return Promise.resolve(fixtures);
-    return fetch("data/projections.json", { cache: "no-store" }).then((r) => r.json()).then((d) => {
-      fixtures = { rounds: d.meta.rounds, byKey: new Map(d.players.map((p) => [`${p.name}|${p.team}`, p])) };
-      return fixtures;
-    }).catch(() => ({ rounds: [], byKey: new Map() }));
-  }
-
   async function showPlan(job) {
     let plan = job.plan;  // the cloud solve's plan came in its stream
     try {
-      if (plan) {
-        await loadFixtures();
-      } else {
-        const [response] = await Promise.all([fetch("/api/solver/plan", { cache: "no-store" }), loadFixtures()]);
+      if (!plan) {
+        const response = await fetch("/api/solver/plan", { cache: "no-store" });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         plan = await response.json();
       }
@@ -431,7 +424,8 @@
       return;
     }
     if (!adding) plans = [];
-    plans.push({ plan, finished: job.finished });
+    plans.push({ plan, finished: job.finished, team: request && request.team.team_id });
+    window.Planner.setPlans(plans);
     showNumber(plans.length - 1);
     $("s-result").hidden = false;
   }
@@ -456,21 +450,14 @@
     }
   }
 
-  const POS_NAMES = { G: "Goalkeepers", D: "Defenders", M: "Midfielders", F: "Forwards" };
   const signed = (v) => `${v >= 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}`;
   const money = (v) => `£${v.toFixed(1)}m`;
   const sum = (xs) => xs.reduce((a, b) => a + b, 0);
 
   function drawPlan(plan, job) {
     const P = (id) => plan.players[id];
-    const gws = plan.gws, weeks = plan.weeks, now = weeks[0];
+    const gws = plan.gws, weeks = plan.weeks;
     const span = gws.length > 1 ? `GW${gws[0]}–${gws[gws.length - 1]}` : `GW${gws[0]}`;
-    const fix = (id, i) => {
-      const f = fixtures && fixtures.byKey.get(`${P(id).name}|${P(id).team}`);
-      const j = f ? fixtures.rounds.indexOf(gws[i]) : -1;
-      return j < 0 ? null : { count: f.fixtures[j], opponents: f.opponents[j] };
-    };
-
     $("s-result-title").textContent = plans.length > 1 ? `Plan ${showing + 1} for ${span}` : `Plan for ${span}`;
     const quality = plan.mode === "deep"
       ? (plan.proven ? (showing ? "proven best of the plans left" : "proven best") : `not proven best: stopped at its time limit, within ${(plan.gap * 100).toFixed(2)}%`)
@@ -495,13 +482,12 @@
     ].map(([k, v, sub]) => `<div class="s-stat"><div class="label">${k}</div><div class="s-stat-v${k.startsWith("Against") ? (gain >= 0 ? " up" : " down") : ""}">${v}</div>` +
       `<div class="label">${esc(sub)}</div></div>`).join("");
 
-    $("s-now").innerHTML = drawNow(plan, P, fix);
+    $("s-now").innerHTML = drawNow(plan, P);
     $("s-timeline").innerHTML = drawTimeline(plan, P);
-    $("s-plan").innerHTML = drawTable(plan, P, fix);
   }
 
   // The coming gameweek: what to do before the deadline.
-  function drawNow(plan, P, fix) {
+  function drawNow(plan, P) {
     const gws = plan.gws, w = plan.weeks[0], next = plan.weeks[1];
     const span = gws.length > 1 ? `GW${gws[0]}–${gws[gws.length - 1]}` : `GW${gws[0]}`;
     const horizonXp = (id) => sum(P(id).points);
@@ -512,7 +498,7 @@
       : `${w.transfers} of ${w.fts} free transfer${w.fts === 1 ? "" : "s"} used` + (w.hits ? ` · <span class="s-hit">hit −${w.hits * 4}</span>` : " · no hit");
     let moves;
     if (w.chip === "fh") {
-      moves = `<p class="s-roll">Free Hit: the squad below plays this week only; your squad returns in GW${gws[0] + 1}.</p>`;
+      moves = `<p class="s-roll">Free Hit: a one-week squad, shown in the planner; your squad returns in GW${gws[0] + 1}.</p>`;
     } else if (!w.out.length) {
       moves = `<p class="s-roll">No transfer: save it${next ? `. You'll have ${next.fts} free transfer${next.fts === 1 ? "" : "s"} in GW${next.gw}` : ""}.</p>`;
     } else {
@@ -529,23 +515,8 @@
           `</div>`;
       }).join("") + `</div>`;
     }
-    const pts = (id) => P(id).points[0];
-    const lineup = [...w.lineup].sort((a, b) => "GDMF".indexOf(P(a).pos) - "GDMF".indexOf(P(b).pos) || pts(b) - pts(a));
-    const formation = ["D", "M", "F"].map((pos) => lineup.filter((id) => P(id).pos === pos).length).join("-");
-    const tag = (id, cls = "") => {
-      const f = fix(id, 0);
-      const mark = id === w.captain ? (w.chip === "tc" ? " TC" : " C") : id === w.vice ? " V" : "";
-      return `<span class="s-p ${cls}" title="${esc(f ? f.opponents.join(", ") || "No fixture" : "")}">${esc(P(id).name)}` +
-        `${mark ? `<b class="s-cv">${mark.trim()}</b>` : ""} <span class="s-pts">${pts(id).toFixed(1)}</span></span>`;
-    };
-    const rows = ["G", "D", "M", "F"].map((pos) => `<div class="s-line">${lineup.filter((id) => P(id).pos === pos).map((id) => tag(id)).join("")}</div>`).join("");
-    const bench = w.bench.length ? `<div class="s-line s-benchline"><span class="label">Bench</span>${w.bench.map((id) => tag(id, "bench")).join("")}</div>`
-      : `<div class="s-line s-benchline"><span class="label">Bench Boost: all fifteen play</span></div>`;
     return `<div class="s-now-head"><h2>GW${w.gw}: before the deadline ${chip}</h2>` +
-      `<span class="label">${status} · ${money(w.bank)} in the bank after</span></div>` + moves +
-      `<div class="s-xi-head"><span>Starting XI <span class="label">${formation}</span></span>` +
-      `<span class="label">${w.xp.toFixed(1)} xP${w.hits ? " after the hit" : ""}</span></div>` +
-      `<div class="s-xi">${rows}${bench}</div>`;
+      `<span class="label">${status} · ${money(w.bank)} in the bank after</span></div>` + moves;
   }
 
   // One card per week: the transfers to make (or a roll), free transfers, any hit and the bank, read left to right.
@@ -572,68 +543,6 @@
         : w.out.length ? `${w.transfers} of ${w.fts} free${w.hits ? ` · <span class="s-hit">hit −${w.hits * 4}</span>` : ""}` : "";
       return `<div class="s-wk ${kind}">${head}${body}<div class="s-wk-foot label">${foot}${foot ? " · " : ""}${money(w.bank)} in the bank</div></div>`;
     }).join("");
-  }
-
-  // Every player the plan holds, by week: heatmap for starters, grey for the bench, edges where bought and sold.
-  function drawTable(plan, P, fix) {
-    const gws = plan.gws, weeks = plan.weeks;
-    const ids = [...new Set(weeks.flatMap((w) => w.playing))].map(Number);
-    const firstWeek = (id) => weeks.findIndex((w) => w.playing.includes(id));
-    const opening = new Set(plan.opening.squad);
-    const counted = (id, i) => {
-      const w = weeks[i];
-      if (!w.lineup.includes(id)) return 0;
-      return P(id).points[i] * (id === w.captain ? (w.chip === "tc" ? 3 : 2) : 1);
-    };
-    const totalOf = (id) => sum(gws.map((_, i) => counted(id, i)));
-    ids.sort((a, b) => "GDMF".indexOf(P(a).pos) - "GDMF".indexOf(P(b).pos) || (opening.has(b) - opening.has(a)) ||
-      firstWeek(a) - firstWeek(b) || totalOf(b) - totalOf(a));
-    // Colours on Projections' scale: every player's projection in these weeks, so a cell reads as it does there (a
-    // good asset stays green beside a better one). Only the squad's own starters if Projections' data is missing.
-    const all = fixtures ? gws.map((gw) => fixtures.rounds.indexOf(gw)).filter((j) => j >= 0)
-      .flatMap((j) => [...fixtures.byKey.values()].map((p) => p.points[j])) : [];
-    const scale = Heatmap.scale(all.length ? all : weeks.flatMap((w, i) => w.lineup.map((id) => P(id).points[i])));
-    const n = gws.length + 2;
-
-    let html = `<thead><tr><th class="name left fixed">Player</th>` +
-      weeks.map((w) => `<th class="wk fixed">GW${w.gw}${w.chip ? `<span class="s-th-chip">${esc(w.chip.toUpperCase())}</span>` : ""}</th>`).join("") +
-      `<th class="stat fixed" title="Points while starting, the captain's counted twice">Total</th></tr></thead><tbody>`;
-
-    let pos = null;
-    for (const id of ids) {
-      const p = P(id);
-      if (p.pos !== pos) { pos = p.pos; html += `<tr class="s-group"><td class="name left">${POS_NAMES[pos]}</td><td colspan="${n - 1}"></td></tr>`; }
-      html += `<tr><td class="name left"><span class="nm">${esc(p.name)}</span><span class="sub">${esc(p.team)} · ${money(p.now)}</span></td>`;
-      weeks.forEach((w, i) => {
-        if (!w.playing.includes(id)) { html += `<td class="s-off"></td>`; return; }
-        const f = fix(id, i);
-        const classes = [];
-        if (w.chip !== "fh") {
-          if (w.in.includes(id)) classes.push("s-buy");
-          const next = weeks[i + 1];
-          if (next && next.chip !== "fh" && next.out.includes(id)) classes.push("s-sell");
-          if (next && next.chip === "fh" && weeks[i + 2] && weeks[i + 2].out.includes(id)) classes.push("s-sell");  // sold after the Free Hit
-        }
-        const v = p.points[i];
-        const blank = f && f.count === 0;
-        const dgw = f && f.count >= 2 ? `<sup class="dgw">×${Math.floor(f.count)}</sup>` : "";
-        const mark = id === w.captain ? (w.chip === "tc" ? "TC" : "C") : id === w.vice ? "V" : "";
-        const tip = f ? (f.opponents.join(", ") || "No fixture") : "";
-        const starting = w.lineup.includes(id);
-        if (!starting) classes.push("s-bench");
-        const style = starting ? ` style="background:${Heatmap.colour(v, scale)}"` : "";
-        html += `<td class="${classes.join(" ")}" title="${esc(tip)}"${style}>${blank ? "–" : v.toFixed(1)}${dgw}` +
-          `${mark ? `<b class="s-cv">${mark}</b>` : ""}</td>`;
-      });
-      html += `<td class="total">${totalOf(id).toFixed(1)}</td></tr>`;
-    }
-    const total = sum(weeks.map((w) => w.xp)), base = sum(weeks.map((w) => w.baseline_xp));
-    html += `</tbody><tfoot>` +
-      `<tr><td class="name left"><b>Team xP</b><span class="sub">after hits</span></td>${weeks.map((w) => `<td><b>${w.xp.toFixed(1)}</b></td>`).join("")}<td class="total">${total.toFixed(1)}</td></tr>` +
-      `<tr><td class="name left">No transfers</td>${weeks.map((w) => `<td class="label">${w.baseline_xp.toFixed(1)}</td>`).join("")}<td class="total">${base.toFixed(1)}</td></tr>` +
-      `<tr><td class="name left">Gain</td>${weeks.map((w) => { const d = w.xp - w.baseline_xp; return `<td class="${d >= 0 ? "up" : "down"}">${signed(d)}</td>`; }).join("")}` +
-      `<td class="total ${total - base >= 0 ? "up" : "down"}">${signed(total - base)}</td></tr></tfoot>`;
-    return html;
   }
 
   // ── Start ─────────────────────────────────────────────────────────────────
@@ -680,9 +589,9 @@
     } catch (error) {
       root.innerHTML = API ? `<p class="note">The solver service can't be reached just now; try again later.</p>`
         : `<p class="note">The Solver needs the site's server (python run_site.py): ${esc(error.message)}</p>`;
-      return;
+      return false;
     }
-    if (state.error) { root.innerHTML = `<p class="note">The solver can't start: ${esc(state.error)}</p>`; return; }
+    if (state.error) { root.innerHTML = `<p class="note">The solver can't start: ${esc(state.error)}</p>`; return false; }
     // Projections made before a deadline keep serving after it, for the weeks they still cover (run_optimizer.plan_weeks).
     if (state.projected_from && state.projected_from < state.gws[0]) {
       root.insertAdjacentHTML("afterbegin", `<p class="note">These projections were made before the GW${state.projected_from} ` +
@@ -694,11 +603,11 @@
     mode = state.modes.some((m) => m.name === keep.get("solver.mode")) ? keep.get("solver.mode") : state.default_mode;
     $("s-mode").innerHTML = state.modes.map((m) => `<button class="chip" role="radio" data-mode="${m.name}">${esc(modeName(m.name))}</button>`).join("");
     $("s-id").value = keep.get("solver.id") || "";
-    $("s-load").addEventListener("click", loadTeam);
+    $("s-load").addEventListener("click", loadFromBox);
     $("s-add-made").addEventListener("click", () => { made.push({ out: null, in: null }); changed(); drawMade(); });
     for (const id of ["s-bank", "s-chip-now"]) $(id).addEventListener("input", changed);
     $("s-apply").addEventListener("click", applyChanges);
-    $("s-id").addEventListener("keydown", (e) => { if (e.key === "Enter") loadTeam(); });
+    $("s-id").addEventListener("keydown", (e) => { if (e.key === "Enter") loadFromBox(); });
     $("s-horizon").addEventListener("change", () => { drawChips(); drawMoves(); drawEstimate(); });
     $("s-mode").addEventListener("click", (e) => {
       const b = e.target.closest("[data-mode]");
@@ -718,6 +627,7 @@
     $("s-add-move").addEventListener("click", () => { moves.push({ gw: weeks()[0], out: null, in: null }); drawMoves(); });
     $("s-run").addEventListener("click", run);
     $("s-another").addEventListener("click", another);
+    $("s-planner").addEventListener("click", () => window.Planner.open(showing));
     $("s-tabs").addEventListener("click", (e) => {
       const b = e.target.closest("[data-plan]");
       if (b) showNumber(Number(b.dataset.plan));
@@ -742,6 +652,8 @@
     drawChips(); drawMode(); drawMoves();
     drawChosen($("s-hold"), hold); drawChosen($("s-avoid"), avoid);
     if (!API) poll();  // a solve may already be running (e.g. after a page reload); a finished one is not shown
+    return true;
   }
-  start();
+  window.SolverLink = { ready: start(), load: loadTeam };  // ready: whether the solver can be used
+  window.Planner.opened();
 })();

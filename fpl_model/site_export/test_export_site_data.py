@@ -29,7 +29,8 @@ def synthetic(horizon=3):
         row("B", "BBB", 11, 2.0, "X"), row("B", "BBB", 13, 2.2, "W"),                                  # blank in 12
     ])
     shares = pd.DataFrame([{"Player": "Araw", "Team": "AAA", **{f"GW{i}": v for i, v in zip(range(1, horizon + 1), (1, .5, "x"))}}])
-    return {"predicted_points.csv": points, "player_ratings.csv": ratings, "players_current.csv": players_current,
+    minutes = pd.DataFrame([{"ID": 7, "Name": "Araw", "Team": "AAA"}])
+    return {"minutes.csv": minutes, "predicted_points.csv": points, "player_ratings.csv": ratings, "players_current.csv": players_current,
             "predicted_components.csv": components, "penalty_share.csv": shares}
 
 
@@ -47,6 +48,9 @@ class SyntheticTests(unittest.TestCase):
         self.assertEqual(a["opponents"][1], ["Y (H)", "Z (H)"])
         self.assertEqual(b["points"], [2.0, None, 2.2])
         self.assertEqual(b["fixtures"], [1, 0, 1])
+
+    def test_fpl_ids_resolve_raw_names(self):
+        self.assertEqual([p["id"] for p in self.build()["players"]], [7, None])  # B has no minutes.csv row
 
     def test_penalty_shares_resolve_raw_names_and_are_not_summed(self):
         out = {p["name"]: p for p in self.build()["players"]}

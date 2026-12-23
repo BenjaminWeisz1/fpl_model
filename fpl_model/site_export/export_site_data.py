@@ -9,7 +9,8 @@ newer than its inputs and start at the next gameweek. The site shows the latest 
 Players are those in player_ratings.csv (website_plan.md "Players"). The window is forecast_horizon.HORIZON,
 read from the data's own round columns, never set here.
 
-projections.json (Projections page), per player, one entry per round of the window (null = no fixture):
+projections.json (Projections page), per player, his FPL id (the Solver page matches on it: names here can carry an
+initial FPL's own don't, "C. Palmer") and one entry per round of the window (null = no fixture):
     points   TotalPts                 summed over a double gameweek's fixtures
     minutes  xMins_Raw (FPL Review)   summed
     goals    Goals (penalties incl.)  summed
@@ -126,6 +127,19 @@ def weekly_shares(shares, players_current, rounds):
     return {(r.Web_Name, r.Team): [float(getattr(r, c)) for c in columns] for r in shares.itertuples()}
 
 
+def player_ids(minutes, players_current):
+    """Map each player to his FPL id, from minutes.csv.
+
+    Returns:
+        A dict (Web_Name, Team_Short) -> FPL id. FPL Review's own additions (BV 99.9) have no FPL id and are left out.
+    """
+    from fpl_model.optimizer.run_optimizer import NOT_IN_FPL_BV
+    if "BV" in minutes:
+        minutes = minutes[minutes["BV"] != NOT_IN_FPL_BV]
+    names = resolve_names(minutes, players_current, "Name")
+    return {(name, team): int(i) for name, team, i in zip(names, minutes["Team"], minutes["ID"], strict=True)}
+
+
 def number(value, decimals):
     if value is None or (isinstance(value, float) and math.isnan(value)):
         return None
@@ -143,6 +157,8 @@ def build_projections(data_files=None):
     weekly = weekly_components(get("predicted_components.csv"), rounds)
     shares = weekly_shares(get("penalty_share.csv"), players_current, rounds)
 
+    ids = player_ids(get("minutes.csv"), players_current)
+
     keys = set(zip(players["Player"], players["Team"]))
     unmatched = keys - set(zip(weekly.index.get_level_values(0), weekly.index.get_level_values(1)))
     if unmatched:
@@ -151,7 +167,7 @@ def build_projections(data_files=None):
     weekly_dict = weekly.to_dict("index")
     rows = []
     for p in players.itertuples(index=False):
-        row = {"name": p.Player, "pos": p.Pos, "team": p.Team, "price": float(p.Price),
+        row = {"id": ids.get((p.Player, p.Team)), "name": p.Player, "pos": p.Pos, "team": p.Team, "price": float(p.Price),
                "fixtures": [], "opponents": [], **{k: [] for k in DECIMALS}}
         share = shares.get((p.Player, p.Team), [0.0] * len(rounds))
         for i, rnd in enumerate(rounds):
