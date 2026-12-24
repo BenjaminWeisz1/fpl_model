@@ -474,7 +474,7 @@ table.heat tr:hover td.name { background: #f0f2f6; }
 .pl-market-pos { display: flex; gap: 5px; margin-bottom: 8px; }
 .pl-market-body tr.on td { background: #d8f5e4; }
 .side .pl-page { max-width: 1240px; }
-.side #pl-board { display: grid; grid-template-columns: minmax(0, 1fr) clamp(330px, 33%, 410px); gap: 16px; align-items: start; }
+.side #pl-board:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) clamp(330px, 33%, 410px); gap: 16px; align-items: start; }
 .pl-side { position: sticky; top: 56px; height: calc(100vh - 70px); overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .side .pl-close { display: none; }
 .pl-tip.menu span { opacity: .85; margin-left: 4px; }
