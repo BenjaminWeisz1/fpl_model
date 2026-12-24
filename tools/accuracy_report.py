@@ -8,7 +8,8 @@ Every number is computed here from local data, so the READMEs never carry hand-t
                      baseline: every team at the training seasons' average home or away non-penalty goals.
   goal/assist        build_player_ratings.py run with GOAL_MODEL_PREMATCH_LOG (production files untouched): each
                      row's npxG and xAG predicted before the match, x minutes played. Baseline: the player's own
-                     average per 90 from his earlier matches (the league's, for his first), x minutes played.
+                     average per 90 from his earlier matches (the league's, for his first), x minutes played. The live
+                     model's forecasts: the log's, tied to the team forecasts (team_linked_ratings.pre_match_forecasts).
   defcon             data/validation/accuracy/defcon_oot.json, which every run of fpl_model/defcon/predict.py writes:
                      each classifier trained on earlier seasons and scored on a held-out one. Baseline: every row at
                      the training seasons' hit rate.
@@ -38,7 +39,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:  # run as a script from anywhere
     sys.path.insert(0, str(ROOT))
 
-from fpl_model import paths  # noqa: E402
+from fpl_model import config, paths  # noqa: E402
+from fpl_model.player_ratings import team_linked_ratings as tl  # noqa: E402
+from fpl_model.player_ratings.build_player_ratings import _MATCH_GROUP, OPP_BETA_AST, OPP_BETA_NPG  # noqa: E402
 
 START, END = "<!-- accuracy:start (tools/accuracy_report.py) -->", "<!-- accuracy:end -->"
 READMES = {
@@ -113,6 +116,12 @@ def player_table(log_path=None):
         subprocess.run([sys.executable, "-u", "-X", "utf8", "-m", "fpl_model.player_ratings.build_player_ratings"],
                        cwd=paths.ROOT, env=env, check=True, stdout=subprocess.DEVNULL)
     d = pd.read_csv(log_path, encoding="utf-8-sig", low_memory=False)
+    if config.get("GOAL_MODEL_TEAM_LINK"):
+        rows = tl.build_match_rows(d, *(pd.read_csv(paths.current_file(n), encoding="utf-8-sig", low_memory=False) for n in (
+            "player_match_stats.csv", "player_match_positions.csv", "team_ratings_history.csv", "fotmob_player_stats.csv")), _MATCH_GROUP)
+        live = tl.pre_match_forecasts(rows, {"n": OPP_BETA_NPG, "x": OPP_BETA_AST})
+        for col, c in (("pred_goals_90", "n"), ("pred_ast_90", "x")):        # keepers keep the loop's
+            d.loc[rows["order"], col] = live[c].to_numpy() / rows["weight"].to_numpy()
     w = d["weight"]                                             # minutes / 90, rows in match order
     lines = ["| Held-out season | Rows | Target | Squared error, model | Squared error, baseline | Better by |",
              "|---|---|---|---|---|---|"]
@@ -128,7 +137,7 @@ def player_table(log_path=None):
             lines.append(f"| {name} | {int(m.sum())} | {target} | {e_m:.4f} | {e_b:.4f} | {pct_better(e_m, e_b)} |")
     note = ("Per player-match: the match's npxG or xAG against the rating's prediction made before the match, times "
             "the minutes played. Baseline: the player's own average per 90 from his earlier matches (the league's, "
-            "for his first), times the minutes played. The rating loop's settings were chosen with these seasons "
+            "for his first), times the minutes played. The model's settings were chosen with these seasons "
             "available, so the gain is a little flattering.")
     return lines, note
 

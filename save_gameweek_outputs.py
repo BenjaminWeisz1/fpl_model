@@ -43,7 +43,7 @@ from fpl_model.team_ratings.get_next_round import get_next_round  # noqa: E402
 CURRENT_SEASON = current_season()
 
 PART1 = (
-    "team_ratings_current.csv", "player_goal_assist_ratings.csv",
+    "team_ratings_current.csv", "player_goal_assist_ratings.csv", "player_goal_assist_ratings_loop.csv",
     "predictions_defensive.csv", "defcon_average_probabilities.csv", "player_ratings.csv",
 )
 PART2 = (

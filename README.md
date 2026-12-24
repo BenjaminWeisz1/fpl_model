@@ -59,7 +59,7 @@ flowchart LR
 | Model | What it predicts | Documentation |
 |---|---|---|
 | Team ratings | Non-penalty goals for and against each team in each fixture (exponential smoothing with a preseason prior from squad values and wages) | [fpl_model/team_ratings/README.md](fpl_model/team_ratings/README.md) |
-| Goal/assist ratings | Non-penalty xG and xA per 90 for every player, with priors for players arriving from other leagues | [fpl_model/player_ratings/README.md](fpl_model/player_ratings/README.md) |
+| Goal/assist ratings | Non-penalty xG and xA per 90 for every player, tied to his team's forecast and the roles he plays, with priors for players arriving from other leagues | [fpl_model/player_ratings/README.md](fpl_model/player_ratings/README.md) |
 | Defcon | The probability that a player's defensive actions clear FPL's threshold in a fixture (three calibrated classifiers) | [fpl_model/defcon/README.md](fpl_model/defcon/README.md) |
 | Predicted points | Minutes, goals, assists, clean sheets, saves, cards, defcon and simulated bonus combined into FPL points | [fpl_model/assemble/README.md](fpl_model/assemble/README.md) |
 

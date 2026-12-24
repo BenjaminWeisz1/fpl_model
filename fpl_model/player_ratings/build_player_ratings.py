@@ -5,8 +5,11 @@ transfers.csv and new_player_priors.csv, and writes data/current/state/player_go
 after the team ratings, new-player priors and red-card player factors. The rating learns npxG and xAG; NPG/90 is the
 npxG rating times the player's shrunk career finishing, (career NPG + 30) / (career npxG + 30).
 
-Five steps, one function each: load_inputs, prepare_player_stats, build_initial_ratings, smooth_ratings and
-build_output_table. Importing the module reads no file; settings are the GOAL_MODEL_* entries in fpl_model/config.py.
+The loop's ratings are then tied to the team forecasts (team_linked_ratings.py; GOAL_MODEL_TEAM_LINK=0 skips it). The
+loop's own go to player_goal_assist_ratings_loop.csv every run, to compare the two on each gameweek.
+
+Six steps, one function each: load_inputs, prepare_player_stats, build_initial_ratings, smooth_ratings,
+build_rating_rows and link_to_team. Importing the module reads no file; settings are the GOAL_MODEL_* entries in fpl_model/config.py.
 With GOAL_MODEL_PREMATCH_LOG set, nothing is written to production.
 
     python -m fpl_model.player_ratings.build_player_ratings
@@ -31,6 +34,7 @@ from fpl_model.player_ratings.rating_core import (
     update_rating,
     venue_coefficient,
 )
+from fpl_model.player_ratings.team_linked_ratings import build_match_rows, team_linked_ratings
 from fpl_model.player_ratings.xag_source_scale import CANON
 from fpl_model.team_ratings.update_team_ratings import HOME_ADVANTAGE
 
@@ -59,6 +63,7 @@ OPP_BETA_NPG = config.get("GOAL_MODEL_OPP_BETA_NPG")  # exponent dampening the o
 OPP_BETA_AST = config.get("GOAL_MODEL_OPP_BETA_AST")
 XAG_CALIBRATION = config.get("GOAL_MODEL_XAG_CALIBRATION")
 PREMATCH_LOG = config.get("GOAL_MODEL_PREMATCH_LOG")
+TEAM_LINK = config.get("GOAL_MODEL_TEAM_LINK")        # tie the loop's ratings to the team forecasts
 SMOOTHING = config.get("GOAL_MODEL_SMOOTHING")         # "npxg": the filter for npxG, the rule for xAG; "filter"; "rule"
 FILTER_NPXG, FILTER_XAG = SMOOTHING in ("filter", "npxg"), SMOOTHING == "filter"
 # The filter's drift per match in units of a full match's reading noise (q / r), from §234's one-rate fit on Premier
@@ -197,8 +202,7 @@ def prepare_player_stats(playerstats: pd.DataFrame, matchlogs: pd.DataFrame, dat
     if XAG_CALIBRATION != "off":
         playerstats['xAG'] = _calibrate_xag(playerstats, data)
 
-    if PREMATCH_LOG:
-        playerstats['_LogSeason'] = playerstats['Season']
+    playerstats['_LogSeason'] = playerstats['Season']       # the pre-match rows carry the season as recorded
 
     # fbref rows take their season from MatchID (380 matches a season from 2017); FPL-era rows keep their own. Never
     # force FPL-era rows to one season: an arrival whose transfers.csv row is a later season would then find no
@@ -457,6 +461,8 @@ class LoopContext:
     position_rates: pd.DataFrame        # indexed by Pos
     entrants: dict                      # index_entrants()
     listed_groups: dict                        # build_listed_group_lookup()
+    record: bool = False                # keep every row's pre-match rating in `prematch`
+    prematch: pd.DataFrame | None = None
 
 
 def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
@@ -630,7 +636,7 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
         total_xag_sq += ((xag90 - pred_xag_90) * weight) ** 2
         n_rows += 1
 
-        if PREMATCH_LOG:
+        if PREMATCH_LOG or ctx.record:
             prematch_rows.append((player, row["Team"], opp, venue, int(m_id), row["Data_Source"],
                                   int(row["_LogSeason"]), float(npxg_rating), float(xag_rating),
                                   float(npxg90), float(pred_npxg_90), float(xag90),
@@ -679,17 +685,19 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
     if POS_UPDATE:
         print(f"[§249] entrant position update on (c npxG {POS_UPDATE_C[0]}, xAG {POS_UPDATE_C[1]}, Kpos "
               f"{POS_UPDATE_KPOS:g}): {n_shifted} rows shifted")
-    if PREMATCH_LOG:
-        pd.DataFrame(prematch_rows, columns=[
+    if PREMATCH_LOG or ctx.record:
+        ctx.prematch = pd.DataFrame(prematch_rows, columns=[
             "Player", "Team", "Opponent", "Venue", "MatchID", "Data_Source", "Season",
             "NPG_Rating_Pre", "Assist_Rating_Pre", "npxg90", "pred_goals_90", "xag90",
-            "pred_ast_90", "weight", "Opp_Factor", "Is_Starter"]).to_csv(PREMATCH_LOG, index=False, encoding="utf-8-sig")
+            "pred_ast_90", "weight", "Opp_Factor", "Is_Starter"])
+    if PREMATCH_LOG:
+        ctx.prematch.to_csv(PREMATCH_LOG, index=False, encoding="utf-8-sig")
         print(f"Wrote {len(prematch_rows)} pre-match rating rows to {PREMATCH_LOG}")
     return ratings, mse_npxg, mse_xag
 
 
-def build_output_table(final_ratings, inp: Inputs, playerstats, priors: InitialRatings) -> pd.DataFrame:
-    """Return the output table of current players' NPG/90 and Assists/90.
+def build_rating_rows(final_ratings, inp: Inputs, playerstats, priors: InitialRatings) -> pd.DataFrame:
+    """Return current players' NPG/90 and Assists/90 by full name, with the finishing ratio used (Conversion).
 
     Clamps negative ratings, gives players with no match their starting rating, adjusts players who have changed club
     since their last match, and turns the npxG rating into NPG/90 with the player's shrunk finishing.
@@ -765,10 +773,14 @@ def build_output_table(final_ratings, inp: Inputs, playerstats, priors: InitialR
     out_rows = []
     for p, (g, a) in filtered_final_ratings.items():
         conversion = conversion_lookup.get(p, 1.0)
-        out_rows.append({'Player': p, 'NPG/90': g * conversion, 'Assists/90': a})
+        out_rows.append({'Player': p, 'NPG/90': g * conversion, 'Assists/90': a, 'Conversion': conversion})
 
-    out_df = pd.DataFrame(out_rows)
-    out_df = out_df.merge(players_current[['Player', 'Web_Name', 'Pos', 'Team', 'Price']], on='Player', how='left')
+    return pd.DataFrame(out_rows).merge(players_current[['Player', 'Web_Name', 'Pos', 'Team', 'Price']], on='Player', how='left')
+
+
+def build_output_table(rows: pd.DataFrame) -> pd.DataFrame:
+    """Return build_rating_rows' table in the output's form, keyed on Web_Name; stop on a blank rating."""
+    out_df = rows.copy()
     out_df['Player'] = out_df['Web_Name']
     out_df = out_df[['Player', 'Pos', 'Team', 'Price', 'NPG/90', 'Assists/90']]
     out_df = out_df.sort_values('NPG/90', ascending=False)
@@ -779,15 +791,33 @@ def build_output_table(final_ratings, inp: Inputs, playerstats, priors: InitialR
     return out_df
 
 
-def write_ratings(out_df: pd.DataFrame, data: Path = _DATA) -> None:
+def link_to_team(rows: pd.DataFrame, inp: Inputs, ctx: LoopContext, data: Path = _DATA) -> pd.DataFrame:
+    """Return the live ratings: the loop's, tied to the team forecasts (team_linked_ratings.py)."""
+    def read(name):
+        path = paths.current_file(name, root=data)
+        if not path.exists():
+            raise SystemExit(f"missing {name}; run fpl_model.fetch.build_fotmob_player_stats (GOAL_MODEL_TEAM_LINK=0 uses the loop alone)")
+        return pd.read_csv(path, encoding="utf-8-sig", low_memory=False)
+
+    history = read("team_ratings_history.csv")
+    matches = build_match_rows(ctx.prematch, read("player_match_stats.csv"), read("player_match_positions.csv"), history,
+                               read("fotmob_player_stats.csv"), _MATCH_GROUP)
+    latest = matches[matches.Season.eq(matches.Season.max())]
+    covered = latest.groupby(["Team", "Opponent", "Venue"]).Crosses.count().gt(0).mean()
+    print(f"[§328] team-linked ratings from {len(matches)} player-matches; FotMob passing stats for {covered:.0%} of this season's team-matches")
+    return team_linked_ratings(rows, matches, inp.team_ratings_now, history, {"n": OPP_BETA_NPG, "x": OPP_BETA_AST},
+                               lambda p: _find_listed_group(ctx.listed_groups, p, current_season()))
+
+
+def write_ratings(out_df: pd.DataFrame, data: Path = _DATA, name: str = 'player_goal_assist_ratings.csv') -> None:
     """Write the table to production, or beside the pre-match log when GOAL_MODEL_PREMATCH_LOG is set."""
     if PREMATCH_LOG:
         out_df.to_csv(PREMATCH_LOG + ".ratings.csv", index=False, encoding='utf-8-sig')
         print(f"\nGOAL_MODEL_PREMATCH_LOG set: ratings written to {PREMATCH_LOG}.ratings.csv, "
-              f"not player_goal_assist_ratings.csv")
+              f"not {name}")
     else:
-        out_df.to_csv(paths.current_file('player_goal_assist_ratings.csv', root=data), index=False, encoding='utf-8-sig')
-        print(f"\nWrote {len(out_df)} players to player_goal_assist_ratings.csv")
+        out_df.to_csv(paths.current_file(name, root=data), index=False, encoding='utf-8-sig')
+        print(f"\nWrote {len(out_df)} players to {name}")
 
 
 def main() -> None:
@@ -796,9 +826,17 @@ def main() -> None:
     concede_lookup = build_concede_lookup(inp.matchlogs)
     priors = build_initial_ratings(inp.transfers, inp.positions, inp.leagues)
     ctx = LoopContext(priors=priors, position_rates=inp.position_rates.set_index('Pos'),
-                      entrants=index_entrants(inp.transfers), listed_groups=build_listed_group_lookup(inp.transfers))
+                      entrants=index_entrants(inp.transfers), listed_groups=build_listed_group_lookup(inp.transfers),
+                      record=TEAM_LINK)
     final_ratings, _, _ = smooth_ratings(playerstats, concede_lookup, ctx)
-    write_ratings(build_output_table(final_ratings, inp, playerstats, priors))
+    rows = build_rating_rows(final_ratings, inp, playerstats, priors)
+    loop_table = build_output_table(rows)
+    if PREMATCH_LOG:                    # research and the accuracy report score the loop's log
+        write_ratings(loop_table)
+        return
+    live = build_output_table(link_to_team(rows, inp, ctx)) if TEAM_LINK else loop_table
+    write_ratings(loop_table, name='player_goal_assist_ratings_loop.csv')   # the previous model, kept for comparison
+    write_ratings(live)
 
 
 if __name__ == "__main__":

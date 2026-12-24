@@ -72,6 +72,7 @@ _CURRENT_FILE_GROUPS = {
     },
     "sourced": {
         "fotmob_match_positions.csv",
+        "fotmob_player_stats.csv",
         "fotmob_shots.csv",
         "fplreview_capture_status.json",
         "fplreview_minutes_breakdown.csv",
@@ -109,6 +110,7 @@ _CURRENT_FILE_GROUPS = {
         "gameweek_stats_provisional.json",
         "new_player_priors.csv",
         "player_goal_assist_ratings.csv",
+        "player_goal_assist_ratings_loop.csv",
         "player_ratings.csv",
         "red_card_factors.csv",
         "red_card_player_factors.csv",

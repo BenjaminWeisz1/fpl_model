@@ -84,6 +84,13 @@ STAGES = [
         "summary_files": ["player_match_positions.csv", "understat_fpl_crosswalk.csv"],
     },
     {
+        # Crosses, corners, key passes and final-third passes from the cached FotMob pages, for the team-linked
+        # assist ratings (CHANGELOG §328). After the FotMob fetch, before the player ratings. No network.
+        "label": "Player passing stats (FotMob)",
+        "script": SCRIPTS / "fetch" / "build_fotmob_player_stats.py",
+        "summary_files": ["fotmob_player_stats.csv"],
+    },
+    {
         # Penalties from Understat's shot data (CHANGELOG §75): appends any penalty
         # missing from penalty_log.csv (never edits or removes a manual row), then
         # reconciles PK/PKatt/NPG/NPxG_Adj in both data files (§73). Needs the cached
@@ -130,7 +137,7 @@ STAGES = [
     {
         "label": "Player goal/assist ratings",
         "script": SCRIPTS / "player_ratings" / "build_player_ratings.py",
-        "summary_files": ["player_goal_assist_ratings.csv"],
+        "summary_files": ["player_goal_assist_ratings.csv", "player_goal_assist_ratings_loop.csv"],
     },
     {
         # Slow stage (~20 min cold, ~6 min with a warm model cache).

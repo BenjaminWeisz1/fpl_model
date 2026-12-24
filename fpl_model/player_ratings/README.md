@@ -8,16 +8,16 @@ Per-player non-penalty goals per 90 minutes (NPG) and assists per 90
 How well the goal/assist ratings predict each player-match.
 
 <!-- accuracy:start (tools/accuracy_report.py) -->
-*Computed 2026-12-18 by `tools/accuracy_report.py`.*
+*Computed 2026-12-24 by `tools/accuracy_report.py`.*
 
 | Held-out season | Rows | Target | Squared error, model | Squared error, baseline | Better by |
 |---|---|---|---|---|---|
-| 2025/26 | 11492 | npxG | 0.0260 | 0.0274 | 5.2% |
-| 2026/27 (to date) | 4625 | npxG | 0.0262 | 0.0286 | 8.3% |
-| 2025/26 | 11492 | xAG | 0.0106 | 0.0118 | 10.8% |
-| 2026/27 (to date) | 4625 | xAG | 0.0106 | 0.0129 | 17.6% |
+| 2025/26 | 11492 | npxG | 0.0258 | 0.0274 | 5.8% |
+| 2026/27 (to date) | 4934 | npxG | 0.0261 | 0.0285 | 8.2% |
+| 2025/26 | 11492 | xAG | 0.0104 | 0.0118 | 11.8% |
+| 2026/27 (to date) | 4934 | xAG | 0.0107 | 0.0129 | 16.9% |
 
-Per player-match: the match's npxG or xAG against the rating's prediction made before the match, times the minutes played. Baseline: the player's own average per 90 from his earlier matches (the league's, for his first), times the minutes played. The rating loop's settings were chosen with these seasons available, so the gain is a little flattering.
+Per player-match: the match's npxG or xAG against the rating's prediction made before the match, times the minutes played. Baseline: the player's own average per 90 from his earlier matches (the league's, for his first), times the minutes played. The model's settings were chosen with these seasons available, so the gain is a little flattering.
 <!-- accuracy:end -->
 
 ## Scripts
@@ -62,6 +62,31 @@ match history, with:
 
 The per-match arithmetic (the prediction, the learning rate and the rating update) is in `rating_core.py`, shared
 with the research loop that runs the same rating on other leagues (`research/fotmob_history/`).
+
+This loop learns each player's own rate and doesn't look at how good his team is forecast to be. Its ratings are the
+starting point of the next step, and are also saved on their own in `player_goal_assist_ratings_loop.csv`: they were
+the live ratings until gameweek 17 of 2026/27.
+
+### team_linked_ratings.py
+
+Ties the loop's ratings to the team ratings, run by `build_player_ratings.py`. The loop under-forecast strong teams'
+players and over-forecast weak teams'. The live rating of an outfield player is a weighted sum of:
+
+- his averages at four memory lengths, both as a share of his team's forecast and relative to opponent and venue,
+  shrunk towards the average of the roles he has played;
+- the same averages of the usual output of those roles, so a change of role counts from the first match;
+- the loop's rating, which counts for more the fewer matches he has;
+- for assists only, his crosses, corners, key passes and passes into the final third (FotMob match pages, collected by
+  `fpl_model/fetch/build_fotmob_player_stats.py`, from 2024/25).
+
+A player's first 20 Premier League matches move him in equal steps from the loop's rating to this one, because the new
+rating was no better than the loop's that early and worse for debutants. Goalkeepers keep the loop's rating.
+
+The weights are frozen in `team_linked_weights.json`. They were fitted on the Bundesliga and Ligue 1, then checked on
+LaLiga, Serie A and the Premier League, where they cut squared error for both targets. The gap between strong and weak
+teams narrowed but did not close for real goals. Box touches and shots helped npxG in the other leagues but not in the
+Premier League, so they are left out. Adopted by user decision; `GOAL_MODEL_TEAM_LINK=0` goes back to the loop's ratings.
+`python -m research.team_alignment.compare_versions` scores the two on each gameweek.
 
 ### new_player_priors.py, build_new_player_priors.py
 
