@@ -6,8 +6,8 @@ come from FPL Review. Benchmark only, never a model input or target.
 
 ## Each week, before part 2
 
-1. **The user** signs in to Solio in Chrome (Google sign-in, never done by Claude) and opens
-   Projections → view dropdown → **Baselines**. Check the Points view's first column is the coming gameweek.
+1. **The user** signs in to Solio in Chrome (Google sign-in, never done by Claude). If Chrome is still signed in, Claude
+   can open the site itself in a tab of its own (done 2026-12-24). Open Projections → view dropdown → **Baselines**. Check the Points view's first column is the coming gameweek.
 2. **Claude**, in that tab (Claude in Chrome), runs the snippet below with `javascript_tool`. It checks every
    row's name against its source record and puts the CSV on the clipboard.
 3. Save it from PowerShell as UTF-8 (a `>` redirect writes UTF-16), into the gameweek's folder:
