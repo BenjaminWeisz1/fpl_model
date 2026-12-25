@@ -541,10 +541,7 @@ def team_ratings_chart() -> None:
             meta_cols=["Team"],
             invert_cols=("Defense",),             # lower is better defensively
             title=title,
-            subtitle=("Predicted goals and goals conceded vs average opponent, penalties included. "
-                      "Rating is attack minus defense."),
-            footnote=(f"Non-penalty team ratings x {with_penalties:.3f}: league penalty attempts per forecast goal "
-                      f"({attempts_per_goal:.3f}) x conversion ({conversion:.2f})."),
+            subtitle="Predicted goals and goals conceded vs average opponent. Rating is attack minus defense.",
             filename=f"team_ratings/{fname}",
             precision=2, fig_height_per_row=0.48,
         )
@@ -589,8 +586,7 @@ def player_ratings_charts() -> None:
             title = f"Player Ratings by {sort_col}"
             # Only the all-positions chart carries a subtitle; the
             # position-specific ones are self-explanatory from the title.
-            subtitle = ("Predicted goals (penalties included) and assists in a "
-                        "90 minute match vs the average opponent.")
+            subtitle = "Predicted goals and assists in a 90 minute match vs the average opponent."
         else:
             title = f"{_POS_LABEL[pos]} by {sort_col}"
             subtitle = ""
@@ -640,15 +636,11 @@ def predicted_points_charts() -> None:
                     if gw_cols else "\u2014")
         if pos is None:
             title = f"Predicted Points ({gw_range})"
-            # Only the all-positions chart carries a subtitle; the
-            # position-specific ones are self-explanatory from the title.
-            subtitle = "FPL predicted points per gameweek, sorted by total."
         else:
             title = f"Predicted Points ({gw_range}) \u2014 {_POS_LABEL[pos]}"
-            subtitle = ""
         meta = ["Player"] + (["Pos"] if pos is None else []) + ["Team", "Price"]
         _render_heatmap(subset, sort_col="Total", display_cols=display,
-                        meta_cols=meta, title=title, subtitle=subtitle,
+                        meta_cols=meta, title=title, subtitle="",
                         filename=fname, precision=2,
                         fig_height_per_row=0.38,
                         bold_max_cols=gw_cols if pos is None else None)

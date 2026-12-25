@@ -264,7 +264,7 @@ const RATING_COLUMNS = [
   { key: "npg", label: "NPG", fmt: (v) => v.toFixed(2) },
   { key: "goals", label: "Goals", fmt: (v) => v.toFixed(2) },
   { key: "assists", label: "Assists", fmt: (v) => v.toFixed(2) },
-  { key: "ga", label: "Goals + assists", fmt: (v) => v.toFixed(2) },
+  { key: "ga", label: "G+A", fmt: (v) => v.toFixed(2) },
   { key: "cs", label: "CS %", fmt: (v) => (v * 100).toFixed(0) },
   { key: "defcon", label: "Defcon %", fmt: (v) => (v * 100).toFixed(0) },
 ];
