@@ -696,88 +696,45 @@ def _next_gw_points(team_short: dict, all_next_gw: pd.DataFrame) -> tuple:
     return pts.rename(columns={gw_cols[0]: "Points"}), gw_cols[0]
 
 
-_POS_BANDS = (("F", "FORWARDS"), ("M", "MIDFIELDERS"), ("D", "DEFENDERS"), ("G", "GOALKEEPER"))  # top to bottom
+def _planner_fixtures(opponent: str) -> list:
+    """"HUL (H) + MUN (A, 6%)" as the Planner page writes it, one item per match: ["HUL (H)", "MUN (A) 6%"]."""
+    if opponent == "—":
+        return []
+    return [re.sub(r", (\d+%)\)$", r") \1", match) for match in opponent.split(" + ")]
 
 
 def free_hit_chart(pts: pd.DataFrame, round_num: int) -> None:
     """next_gw_free_hit.png: the best £100.0m Free Hit squad for next gameweek (fpl_model/optimizer/free_hit.py).
 
     *pts* is the next-gameweek points table of the predicted-points chart (Player, Pos, Team, Price, Points,
-    Opponent). The starters sit in one band per position, forwards at the top and the keeper at the bottom, the bench
-    in a grey strip below in substitution order (keeper first). Points cells use that chart's colour scale (its
-    players' range) and show single-game points, the captain's included.
+    Opponent). Drawn like the website's Planner page (squad_pitch.py), with its colours: the scale covers every
+    player's points in every forecast gameweek. The captain's card shows his single-game points.
     """
     from fpl_model.optimizer.free_hit import formation, solve_free_hit
-    from fpl_model.optimizer.squad_rules import BUDGET
+    from fpl_model.squad_pitch import draw_squad
 
     squad = solve_free_hit(pts[["Player", "Pos", "Team", "Price", "Points"]])
     squad = squad.merge(pts[["Player", "Team", "Opponent"]], on=["Player", "Team"], how="left", validate="one_to_one")
-    lo, hi = pts["Points"].min(), pts["Points"].max()
+    squad["Fixtures"] = squad["Opponent"].map(_planner_fixtures)
+    vice = squad.loc[squad["Role"] == "start", "Points"].idxmax()   # the best starter after the captain
+    squad["Armband"] = np.where(squad["Role"] == "captain", "C", np.where(squad.index == vice, "V", ""))
     starters = squad[squad["Role"] != "bench"]
-    bench = squad[squad["Role"] == "bench"].sort_values("Bench_Order")
-    xi_points = starters["Score"].sum()
+    xi_points, cost = starters["Score"].sum(), squad["Price"].sum()
 
-    label_w, card_w, band_h = 1.45, 2.1, 1.2
-    width = label_w + 5 * card_w
-    top, bench_gap = 1.0, 0.25
-    bench_top = top + 4 * band_h + bench_gap
-    foot_top = bench_top + band_h + 0.2
-    height = foot_top + 0.55
-    fig, ax = plt.subplots(figsize=(width, height))
-    fig.subplots_adjust(left=0, right=1, top=1, bottom=0)
+    everyone = pd.read_csv(_PREDICTED_PTS, encoding="utf-8-sig")
+    weekly = everyone[[c for c in everyone.columns if str(c).isdigit()]]
+    bounds = (weekly.min().min(), weekly.max().max())
 
-    def card(x, y, row, shaded):
-        """One player: bold name, grey opponent, points cell; y is the top of the band."""
-        captain = row.Role == "captain"
-        ax.text(x, y + 0.28, row.Player + ("  (C)" if captain else ""), ha="center", va="center",
-                fontsize=_FONTSIZE_CELL, fontweight="bold", color="black")
-        ax.text(x, y + 0.52, row.Opponent, ha="center", va="center", fontsize=_FONTSIZE_FOOTNOTE + 1, color=_C_SUBTITLE)
-        value = row.Points   # the captain's single-game points too (user request)
-        cw, ch, cy = 1.05, 0.34, y + 0.70
-        if shaded:
-            rgba = _CMAP(float(_norm(pd.Series([row.Points]), (lo, hi)).iloc[0]))
-            luma = 0.299 * rgba[0] + 0.587 * rgba[1] + 0.114 * rgba[2]
-            ax.add_patch(Rectangle((x - cw / 2, cy), cw, ch, facecolor=rgba, edgecolor="white", lw=0.5))
-            colour = "white" if luma < 0.5 else "black"
-        else:
-            ax.add_patch(Rectangle((x - cw / 2, cy), cw, ch, facecolor="white", edgecolor=_C_RULE, lw=0.8))
-            colour = _C_SUBTITLE
-        ax.text(x, cy + ch / 2, f"{value:.2f}", ha="center", va="center", fontsize=_FONTSIZE_CELL,
-                fontweight="bold" if captain else "normal", color=colour)
-
-    def band(y, label, rows, fill, shaded):
-        ax.add_patch(Rectangle((0, y), width, band_h, facecolor=fill, edgecolor="none"))
-        ax.text(0.15, y + band_h / 2, label, ha="left", va="center", fontsize=_FONTSIZE_METAHDR,
-                fontweight="bold", color=_C_MUTED)
-        k = len(rows)
-        for i, row in enumerate(rows.itertuples()):
-            card(label_w + (width - label_w) * (i + 0.5) / k, y + 0.05, row, shaded)
-
-    for b, (p, label) in enumerate(_POS_BANDS):
-        rows = starters[starters["Pos"] == p].sort_values("Points", ascending=False)
-        band(top + b * band_h, label, rows, "#F7F7F7" if b % 2 == 0 else "white", shaded=True)
-    ax.plot([0, width], [bench_top - 0.06, bench_top - 0.06], color=_C_RULE, lw=1.0)
-    band(bench_top, "BENCH", bench, "#EFEFEF", shaded=False)
-
-    ax.text(0, 0.30, f"GW{round_num} Optimal Free Hit", ha="left", va="center", fontsize=_FONTSIZE_TITLE,
-            fontweight="bold", color="black")
-    ax.text(0, 0.62, f"The £{BUDGET:.1f}m squad with the most predicted points next gameweek. "
-                     f"Starting XI {xi_points:.1f} pts with the captain doubled; formation {formation(squad)}.",
-            ha="left", va="center", fontsize=_FONTSIZE_SUBTITLE, color=_C_SUBTITLE)
-    ax.plot([0, width], [0.85, 0.85], color=_C_RULE, lw=1.0)
-    ax.text(0, foot_top, f"Squad £{squad['Price'].sum():.1f}m of £{BUDGET:.1f}m, at most three players per club. "
-                         "Bench in substitution order, keeper first, counted at the transfer optimizer's bench "
-                         "weights.\nPoints are this model's predictions for the gameweek.",
-            ha="left", va="top", fontsize=_FONTSIZE_FOOTNOTE, color=_C_MUTED, linespacing=1.3)
-
-    ax.set_xlim(0, width)
-    ax.set_ylim(height, 0)
-    ax.set_axis_off()
     path = _OUT_DIR / "next_gameweek" / "next_gw_free_hit.png"
-    fig.savefig(path, dpi=150, bbox_inches="tight")
-    plt.close(fig)
+    draw_squad(
+        starters, squad[squad["Role"] == "bench"].sort_values("Bench_Order"),
+        colour=lambda points: _CMAP(float(_norm(pd.Series([points]), bounds).iloc[0])),
+        title=f"Gameweek {round_num}", tag="Optimal Free Hit",
+        stats=[(f"{xi_points:.1f}", "Predicted points"), (formation(squad), "Formation"),
+               (f"£{cost:.1f}m", "Squad cost")],
+        path=path)
     print(f"  Saved {path.relative_to(_OUT_DIR.parent).as_posix()}  (15 players, {formation(squad)}, "
-          f"XI {xi_points:.2f} pts, £{squad['Price'].sum():.1f}m)")
+          f"XI {xi_points:.2f} pts, £{cost:.1f}m)")
 
 
 def next_gameweek_charts() -> None:
