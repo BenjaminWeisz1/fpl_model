@@ -502,12 +502,13 @@ table.heat tr:hover td.name { background: #f0f2f6; }
 .pl-market-body small { color: var(--muted); font-size: 12px; }
 .pl-market-list { scrollbar-width: thin; }
 .pl-market-body table { table-layout: fixed; }
-.pl-market-body th { width: 33px; }
+.pl-market-body th { width: 32px; }
 .pl-market-body th:first-child { width: auto; }
-.pl-market-body th:nth-child(2) { width: 50px; }
-.pl-market-body th:last-child { width: 56px; }
+.pl-market-body th:nth-child(2) { width: 48px; }
+.pl-market-body th:last-child { width: 68px; }
 .pl-market-body td.left button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-market-body td.week, .pl-market-body td:not(.left), .pl-market-body th:not(.left) { padding-left: 2px; padding-right: 2px; }
+.pl-market-body tr > :last-child { padding-left: 8px; padding-right: 10px; }
 .pl-market-body td.week span { display: block; font-size: 13px; padding: 4px 0; border-radius: 4px; text-align: center; }
 .pl-market-body tbody tr { cursor: pointer; }
 .pl-market-body tbody tr:hover td { background: #f1eaf3; }
@@ -524,7 +525,7 @@ table.heat tr:hover td.name { background: #f0f2f6; }
 .pl-facts b { font-size: 16px; }
 .pl-market-body tr.on td { background: #e8edfb; }
 .side .pl-page { max-width: 1240px; }
-.side #pl-board:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) clamp(360px, 40%, 480px); gap: 14px; align-items: start; }
+.side #pl-board:not([hidden]) { display: grid; grid-template-columns: minmax(0, 1fr) clamp(396px, 40%, 480px); gap: 14px; align-items: start; }
 .pl-side { position: sticky; top: 56px; height: calc(100vh - 70px); overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .side .pl-close { display: none; }
 .pl-menu { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
@@ -534,7 +535,7 @@ table.heat tr:hover td.name { background: #f0f2f6; }
 .pl-menu button:disabled { background: none; opacity: .45; cursor: default; }
 .pl-menu button:focus-visible { outline: 3px solid #00ff85; outline-offset: 2px; }
 @media (max-width: 640px) {
-  .navbar a { padding: 12px 7px; }
+  .navbar a { padding: 12px 5px; }
   .s-btn.s-to-planner { margin-left: 0; width: 100%; }
   .pl-page { font-size: 15px; }
   .pl-gw { padding: 6px 8px 4px; }
