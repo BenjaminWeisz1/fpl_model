@@ -160,7 +160,7 @@ def main():
 
     # Minutes and penalty attempts per player and fixture, keyed (Web_Name or Player, MatchID, Round).
     fixture_minutes = pd.read_csv(MINUTES_FIXTURES_FILE, encoding="utf-8-sig")
-    minutes_by_fixture = {(r.Player, r.MatchID, r.Round): (r.xMins, r.P60, r.AppPts) for r in fixture_minutes.itertuples()}
+    minutes_by_fixture = {(r.Player, r.MatchID, r.Round): (r.xMins, r.P60, r.AppPts, r.Off60) for r in fixture_minutes.itertuples()}
     pen_by_fixture = {(r.Player, r.MatchID, r.Round): r.PenAttempts for r in penalties.itertuples()}
 
     all_rows = []
@@ -184,7 +184,7 @@ def main():
                 match_id = fixture_row["MatchID"]
                 venue_att = HOME_ADVANTAGE if fixture_row["Venue"] == "Home" else 2 - HOME_ADVANTAGE  # as the rating loop (§181)
 
-                xmins, p60, apppts = minutes_by_fixture.get((prow["Web_Name"], match_id, round_num), (0.0, 0.0, 0.0))
+                xmins, p60, apppts, off60 = minutes_by_fixture.get((prow["Web_Name"], match_id, round_num), (0.0, 0.0, 0.0, 0.0))
                 p1 = apppts - p60  # AppPts = P1 + P60 by construction
 
                 # FIX: goal/assist scaling needs the opponent's DEFENSE_RATING (a static
@@ -235,7 +235,7 @@ def main():
                     "Player": player, "Web_Name": prow["Web_Name"], "Pos": pos, "Team": team, "Price": prow["Price"],
                     "GW": gw, "Round": round_num,
                     "Opponent": fixture_row["Opponent"], "Venue": fixture_row["Venue"],
-                    "xMins": xmins, "xMins_Raw": xmins, "P1": p1, "P60": p60,
+                    "xMins": xmins, "xMins_Raw": xmins, "P1": p1, "P60": p60, "Off60": off60,
                     "NPG90_scaled": scaled_npg90, "Ast90_scaled": scaled_ast90,
                     "PenAttempts": pen_attempts,
                     "FPLOnly_Ast90": fpl_only_ast90,

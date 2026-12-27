@@ -77,6 +77,13 @@ features" then "Assemble predicted points", with "Bonus simulation" in
 between). They depend on artifacts from the team-ratings, player-ratings,
 defcon, minutes and penalty stages.
 
+## Clean sheets of substituted midfielders
+
+A player who reaches 60 minutes gets his team's clean-sheet chance. A midfielder taken off before the end only needs a clean
+sheet while he is on, about 78% of the goals his side concedes, so his chance mixes the two by FPL Review's chance that he goes
+off. On 2018-2026 matches this improved midfielders' forecasts but not defenders', who tend to be taken off when their team is
+behind, so defenders keep the team's chance.
+
 ## Card points
 
 `build_predicted_points.py` adds `CardPts` per gameweek: -(yellows/90 + 3 x reds/90) x xMins/90, from `fpl_model/card_points.py`. A yellow rate is the position rate x the player's shrunk record; a new player gets the position rate. Reds are pooled by position. Starts and cameos have their own yellow rates, mixed per fixture by (P1 - P60) x mean cameo length / raw xMins (`CARD_ROLE_MIX=trailing` uses the last five club matches instead), and a player one yellow short of a ban before its cut-off gets x 0.851 on the yellow rate.

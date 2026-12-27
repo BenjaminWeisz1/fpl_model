@@ -10,7 +10,8 @@ error versus extrapolating.
 
 Also writes minutes_probabilities_fixtures.csv: one row per player and fixture of fixture_slate.csv, with that
 fixture's xMins (FPL Review's per-fixture figure from the capture's breakdown, rounded half up as minutes.csv is;
-without a capture, the round's xMins shared equally among the team's fixtures), AppPts, P60 and Likelihood. The
+without a capture, the round's xMins shared equally among the team's fixtures), AppPts, P60, Off60 (the chance that he is
+taken off, once he has reached 60 minutes) and Likelihood. The
 wide file's AppPts and P60 are then the likelihood-weighted sums over a round's fixtures, so a double gameweek gets
 appearance points for each match (§318); its xMins stay minutes.csv's.
 
@@ -33,6 +34,7 @@ sys.stdout.reconfigure(errors="replace")
 sys.stderr.reconfigure(errors="replace")
 
 from fpl_model.assemble.build_fixture_slate import capture_for  # noqa: E402
+from fpl_model.clean_sheet_exposure import USUAL_OFF_AFTER_60, off_after_60  # noqa: E402
 from fpl_model.forecast_horizon import GAMEWEEKS  # noqa: E402  (the forecast window, set in one place)
 from fpl_model.league_rates import current_season  # noqa: E402
 from fpl_model.player_availability import status_conflicts  # noqa: E402
@@ -137,7 +139,7 @@ def fixture_minutes(minutes, slate, codes, rounds, breakdown=None):
         breakdown: The capture's fplreview_minutes_breakdown.csv, or None without a capture.
 
     Returns:
-        A frame of Player, Pos, Team, ID, Round, MatchID, Opponent, Home, Likelihood, xMins.
+        A frame of Player, Pos, Team, ID, Round, MatchID, Opponent, Home, Likelihood, xMins, Off60.
     """
     sides = pd.concat([
         slate.assign(Team=slate["Home"].map(codes), Opponent=slate["Away"].map(codes), Home=True),
@@ -152,13 +154,16 @@ def fixture_minutes(minutes, slate, codes, rounds, breakdown=None):
         n = sides[sides["Round"].isin(rounds)].groupby(["Team", "Round"]).size().rename("_n")
         out = out.join(n, on=["Team", "Round"])
         out["xMins"] = out["_round_xMins"] / out["_n"]
+        out["Off60"] = USUAL_OFF_AFTER_60
     else:
-        per_fixture = breakdown.rename(columns={"Gameweek": "Round", "xMins": "_fixture_xMins"})[
-            ["ID", "Round", "Opponent", "Home", "_fixture_xMins"]]
+        per_fixture = breakdown.assign(Off60=off_after_60(breakdown["P_Full"], breakdown["P_SubOff"], breakdown["Min_SubOff"]))
+        per_fixture = per_fixture.rename(columns={"Gameweek": "Round", "xMins": "_fixture_xMins"})[
+            ["ID", "Round", "Opponent", "Home", "_fixture_xMins", "Off60"]]
         out = out.merge(per_fixture, on=["ID", "Round", "Opponent", "Home"], how="left", validate="many_to_one")
         out["xMins"] = np.floor(out["_fixture_xMins"].fillna(0) + 0.5)  # rounded half up, as minutes.csv
+        out["Off60"] = out["Off60"].fillna(0).round(4)
     return out.rename(columns={NAME_COL: "Player"})[
-        ["Player", "Pos", "Team", "ID", "Round", "MatchID", "Opponent", "Home", "Likelihood", "xMins"]]
+        ["Player", "Pos", "Team", "ID", "Round", "MatchID", "Opponent", "Home", "Likelihood", "xMins", "Off60"]]
 
 
 def main():

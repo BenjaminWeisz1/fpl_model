@@ -24,7 +24,7 @@ class FixtureMinutes(unittest.TestCase):
             {"ID": 411, "Gameweek": 25, "Opponent": "MUN", "Home": True, "xMins": 81.5},
             {"ID": 7, "Gameweek": 25, "Opponent": "MCI", "Home": False, "xMins": 80.0},
             {"ID": 7, "Gameweek": 26, "Opponent": "MUN", "Home": True, "xMins": 70.0},
-        ])
+        ]).assign(P_Full=.4, P_SubOff=.4, Min_SubOff=72.0)
         out = fixture_minutes(MINUTES, SLATE, CODES, [25, 26], breakdown).set_index(["Player", "MatchID"])
         self.assertEqual(out.loc[("Haaland", 1), "xMins"], 83)
         self.assertEqual(out.loc[("Haaland", 2), "xMins"], 82)  # Half up, as minutes.csv.

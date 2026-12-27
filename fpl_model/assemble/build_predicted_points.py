@@ -39,6 +39,7 @@ from fpl_model.card_points import (  # noqa: E402
     fixture_yellows_90,
     forecast_cameo_share,
 )
+from fpl_model.clean_sheet_exposure import clean_sheet_given_60  # noqa: E402
 from fpl_model.defcon_scaling import points_mu90, prob_at_minutes  # noqa: E402
 from fpl_model.keeper_saves import (
     goalkeeper_event_rates,  # noqa: E402
@@ -172,9 +173,12 @@ def score_fixtures(sim_features, gk_saves_per_90, save_reference, cards):
     assist_pts = sim_features["Ast90_scaled"] * (sim_features["xMins"] / 90) * 3
     is_gk = sim_features["Pos"].isin(GK_POSITIONS)
     defcon_pts = 2 * sim_features["Defcon_Prob"] * (~is_gk)
-    cs_pts = expected_clean_sheet_points(
-        sim_features["CS_Prob_Team"], sim_features["P60"], cs_pts_rate
-    )
+    # A midfielder taken off after 60 minutes only needs a clean sheet while he is on (§335). Outputs made before then
+    # have no Off60.
+    off60 = sim_features.get("Off60", 0.0)
+    cs_given_60 = clean_sheet_given_60(sim_features["CS_Prob_Team"], off60, sim_features["Pos"])
+    sim_features["CS_Prob"] = cs_given_60 * sim_features["P60"]
+    cs_pts = expected_clean_sheet_points(cs_given_60, sim_features["P60"], cs_pts_rate)
 
     # Goals-conceded points: -1 per 2 goals conceded, D only (GK excluded from
     # this model). This is non-linear in goals conceded, so it needs the true
@@ -241,7 +245,6 @@ def component_table(sim_features, players_current):
         Goals=(sim_features["NPG90_scaled"] * sim_features["xMins"] / 90 + sim_features["PenGoals"]),
         Assists=(sim_features["Ast90_scaled"] * sim_features["xMins"] / 90),
         Defcon_Prob=sim_features["Defcon_Prob"].where(~is_gk, 0.0),
-        CS_Prob=sim_features["CS_Prob_Team"] * sim_features["P60"],
     )
     return components[
         ["Web_Name", "Pos", "Team", "Price", "GW", "Round", "MatchID", "Likelihood", "Opponent", "Venue", "xMins",
