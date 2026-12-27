@@ -80,11 +80,11 @@ class Chart(unittest.TestCase):
     def test_shares_count_only_shots_while_on_pitch(self):
         ev = pd.DataFrame([
             dict(Season=2026, Event_ID_Sofascore=1, Team='ARS', Event_Type='shot', Situation='corner', Minute=10,
-                 Added_Time=None, Taker_ID_Sofascore=1, xG=0.3),
+                 Added_Time=None, Taker_ID_Sofascore=1, xG=0.3, Is_Goal=True),
             dict(Season=2026, Event_ID_Sofascore=1, Team='ARS', Event_Type='shot', Situation='corner', Minute=80,
-                 Added_Time=None, Taker_ID_Sofascore=2, xG=0.1),
+                 Added_Time=None, Taker_ID_Sofascore=2, xG=0.1, Is_Goal=False),
             dict(Season=2026, Event_ID_Sofascore=1, Team='ARS', Event_Type='shot', Situation='free-kick', Minute=20,
-                 Added_Time=None, Taker_ID_Sofascore=2, xG=0.05),
+                 Added_Time=None, Taker_ID_Sofascore=2, xG=0.05, Is_Goal=True),
         ])
         pitch = pd.DataFrame([dict(Season=2026, Event_ID_Sofascore=1, Team='ARS', Player_ID_Sofascore=1,
                                    Local_Player='One', On=0, Off=60, Minutes_Played=None),
@@ -94,6 +94,8 @@ class Chart(unittest.TestCase):
                                 dict(Player='Two', Web_Name='Two', Pos='M', Team_Short='ARS', Price=5.0, Status='a')])
         t = st.table(ev, pitch, players, 2026).set_index('Player')
         self.assertAlmostEqual(t.loc['One', 'SP xA/90'], 0.3 * 90 / 60)
+        self.assertEqual(t.loc['One', st.ASSISTS], 1)
+        self.assertEqual(t.loc['Two', st.ASSISTS], 0)  # scoring his own direct free kick is no assist
         self.assertEqual(t.loc['One', st.CORNER], 1.0)   # the 80th-minute corner came after he went off
         self.assertEqual(t.loc['Two', st.CORNER], 0.5)
         self.assertEqual(t.loc['Two', st.DIRECT_FK], 1.0)
@@ -114,9 +116,9 @@ class Chart(unittest.TestCase):
         rows = [dict(Event_Type='corner_won', Situation='corner', Team='ARS', Opponent='EVE', xG=None),
                 dict(Event_Type='free_kick_won', Situation='attacking half', Team='ARS', Opponent='EVE', xG=None),
                 dict(Event_Type='free_kick_won', Situation='defensive half', Team='ARS', Opponent='EVE', xG=None),
-                dict(Event_Type='shot', Situation='corner', Team='ARS', Opponent='EVE', xG=0.2),
-                dict(Event_Type='shot', Situation='penalty', Team='ARS', Opponent='EVE', xG=0.79),
-                dict(Event_Type='shot', Situation='throw-in-set-piece', Team='ARS', Opponent='EVE', xG=0.1)]
+                dict(Event_Type='shot', Situation='corner', Team='ARS', Opponent='EVE', xG=0.2, Is_Goal=True),
+                dict(Event_Type='shot', Situation='penalty', Team='ARS', Opponent='EVE', xG=0.79, Is_Goal=True),
+                dict(Event_Type='shot', Situation='throw-in-set-piece', Team='ARS', Opponent='EVE', xG=0.1, Is_Goal=False)]
         ev = pd.DataFrame([{**r, 'Season': 2026, 'Event_ID_Sofascore': 1} for r in rows]
                           + [dict(Season=2026, Event_ID_Sofascore=2, Event_Type='corner_won', Situation='corner',
                                   Team='CHE', Opponent='EVE', xG=None)])
@@ -125,7 +127,9 @@ class Chart(unittest.TestCase):
         self.assertEqual(t.loc['EVE', st.CONCEDED], 1.5)   # two corners and one dangerous free kick, two matches
         self.assertEqual(t.loc['EVE', st.SHOTS], 0.5)
         self.assertAlmostEqual(t.loc['EVE', st.XGC], 0.1)
+        self.assertEqual(t.loc['EVE', st.GOALS], 1)  # the season's total: the corner; the penalty doesn't count
         self.assertEqual(t.loc['ARS', st.XGC], 0)
+        self.assertEqual(t['_Order'].idxmin(), 'EVE')  # most goals conceded last
 
 
 if __name__ == '__main__':

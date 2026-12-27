@@ -92,7 +92,7 @@ re-capture is refused as `cache_revision`, follower counts aside). `pipeline` th
 shot (the assister, or the shooter for direct free kicks and penalties), never the side of a
 corner. Missing feeds are a warning (`set_piece_feeds_missing`) and never change
 `usable_for_model`. `run_eda.py` draws `images/set_pieces/set_piece_xa_top30.png`
-(`fpl_model/eda/set_piece_takers.py`).
+and `set_piece_xg_conceded.png` (`fpl_model/eda/set_piece_takers.py`).
 
 **Goalkeepers' player pages (CHANGELOG §258):** `python -u -X utf8 -m fpl_model.fetch.sofascore_keepers plan`
 lists, for each team's starting keeper (most FPL Review xMins over the next five gameweeks), the
