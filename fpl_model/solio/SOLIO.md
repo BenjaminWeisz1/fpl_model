@@ -36,9 +36,10 @@ to the raw capture when the snapshot's copy is missing (§295). Never capture af
 The table is a Glide Data Grid drawn on a canvas, so there is no HTML table to copy, and Solio syncs its data
 through Rocicorp Zero, so there is no JSON request to save. The snippet reads the grid's own cell function
 (full precision) through React's fiber tree. `javascript_tool` truncates output at about 1,000 characters, hence
-the clipboard. If Solio ships a new build and the fiber depths (5 and 14) or hook index (17) move, the snippet
+the clipboard. If Solio ships a new build and the fiber depths (5 and 14) move, the snippet
 stops with an error rather than writing wrong rows: find the DataEditor props (`getCellContent`, `columns`,
-`rows`) and the parent with a 566-ish `data` array, and the hook holding the display order.
+`rows`) and the parent with a 566-ish `data` array. The display order sits in one of several hooks, so the snippet picks the one whose
+names match the grid.
 
 ```js
 const el = document.querySelector('.dvn-scroller');
@@ -47,12 +48,16 @@ for (let i = 0; i < 5; i++) g = g.return;
 for (let i = 0; i < 14; i++) f = f.return;
 const grid = g.memoizedProps, data = f.memoizedProps.data;
 if (typeof grid.getCellContent !== 'function' || !Array.isArray(data)) throw new Error('grid or data not found: fiber depths moved');
-let h = f.memoizedState; for (let i = 0; i < 17; i++) h = h.next;
-const order = h.memoizedState[0];
 const cols = grid.columns.map(c => c.title);
 const want = ['Player','Pts/90','Mins/M','G/90','A/90','G%','A%','CS%','Bon/90','DC/90'];
 if (JSON.stringify(cols) !== JSON.stringify(want)) throw new Error('not the Baselines view, or columns changed: ' + cols);
-if (order.length !== grid.rows) throw new Error('display order hook moved');
+const hooks = [];
+for (let h = f.memoizedState; h; h = h.next) {
+  const m = h.memoizedState, a = Array.isArray(m) && Array.isArray(m[0]) ? m[0] : m;
+  if (Array.isArray(a) && a.length === grid.rows && typeof a[0] === 'number') hooks.push(a);
+}
+const order = hooks.find(o => o.every((d, r) => data[d].element.name === grid.getCellContent([0, r]).data));
+if (!order) throw new Error('display order hook not found');
 const rows = [];
 for (let r = 0; r < grid.rows; r++) {
   const e = data[order[r]].element;
@@ -65,6 +70,32 @@ const hdr = 'fpl_id,fpl_code,name,position,solio_team_id,now_cost,status,pts90,m
 await navigator.clipboard.writeText(hdr + '\n' + rows.join('\n') + '\n');
 'copied ' + rows.length + ' rows'
 ```
+
+## Defcon % (since 2026-12-27, §336)
+
+Solio's own chance of reaching the defcon threshold in each of the five gameweeks shown. Capture it in the same sitting: view dropdown →
+**Defcon %**, run the snippet, save as `solio_defcon_pct.csv` in the same folder, with `capture_defcon_pct.json` beside it (as `capture.json`,
+view `Projections > Defcon %`). Values are percentages. Nothing in the pipeline reads it; it is for scoring against ours. The window can resize
+when Chrome opens the page: take a fresh screenshot before each click, or a click lands on the pitch.
+
+```js
+const el = document.querySelector('.dvn-scroller');
+let f = el[Object.keys(el).find(k => k.startsWith('__reactFiber'))], g = f;
+for (let i = 0; i < 5; i++) g = g.return;
+for (let i = 0; i < 14; i++) f = f.return;
+const cols = g.memoizedProps.columns.map(c => c.title), weeks = cols.slice(2), data = f.memoizedProps.data;
+if (cols[0] !== 'Player' || cols[1] !== 'Avg' || !weeks.every(w => /^GW\d+$/.test(w))) throw new Error('not a per-gameweek view: ' + cols);
+const rows = data.map(x => {
+  const e = x.element;
+  if (x.gameweekMetrics.length !== weeks.length) throw new Error('weeks differ for ' + e.name);
+  return [e.fplId, e.fplCode, '"' + e.name + '"', e.position, e.teamId,
+          ...x.gameweekMetrics.map(m => m && m.metric != null ? +m.metric.toPrecision(7) : '')].join(',');
+});
+await navigator.clipboard.writeText(['fpl_id,fpl_code,name,position,solio_team_id,' + weeks.join(',').toLowerCase(), ...rows].join('\n') + '\n');
+'copied ' + rows.length + ' rows'
+```
+
+The per-gameweek views share this layout, so check on screen that the dropdown says Defcon %.
 
 ## What the columns are (checked on GW11)
 
