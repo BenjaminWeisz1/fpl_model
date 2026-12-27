@@ -137,7 +137,7 @@ _SETTINGS = [
             "which solve modes credit bench and vice-captain cover from each player's chance of 0 minutes (cover.py): "
             "Fast passes until the XI settles, then once in the chosen mode; off = fixed bench weights everywhere, "
             "deep = Deep solves only (adopted 2026-12-16 on 28 squads), all = Fast too (untested)",
-            "§294, §297", pending="the GW17 repeat (data/validation/solver_cover_gw17_<date>/) confirms Deep or reverts to off",
+            "§294, §297", pending="a repeat on new squads (the one planned for GW17 was not run) confirms Deep or reverts to off",
             choices=("off", "deep", "all")),
     Setting("SOLVER_THREADS", "int", 0, "HiGHS threads (0 = HiGHS's own choice; Cloud Run can report the host's cores)",
             "§283"),
