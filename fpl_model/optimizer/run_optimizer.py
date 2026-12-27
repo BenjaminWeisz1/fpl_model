@@ -109,15 +109,18 @@ def fetch(url):
     return response.json()
 
 
-def build_projection(fpl, gws):
-    """predicted_points (Player, Team) -> players_current -> (Raw_Web_Name, Team_Short) -> bootstrap ID."""
-    points = pd.read_csv(paths.current_file("predicted_points.csv", root=_DATA), encoding="utf-8-sig")
+def build_projection(fpl, gws, data=None):
+    """predicted_points (Player, Team) -> players_current -> (Raw_Web_Name, Team_Short) -> bootstrap ID.
+
+    data: a folder laid out like data/current to read instead (the local site's edited projections)."""
+    data = _DATA if data is None else data
+    points = pd.read_csv(paths.current_file("predicted_points.csv", root=data), encoding="utf-8-sig")
     assert not points.duplicated(["Player", "Team"]).any()
     weeks = [int(c) for c in points.columns if c.isdigit()]
     if not set(gws) <= set(weeks):
         raise ValueError(f"predicted_points.csv covers GW{weeks}, the plan needs GW{gws}: run part 2 first.")
 
-    current = pd.read_csv(paths.current_file("players_current.csv", root=_DATA), encoding="utf-8-sig")
+    current = pd.read_csv(paths.current_file("players_current.csv", root=data), encoding="utf-8-sig")
     current = current[["Web_Name", "Raw_Web_Name", "Team_Short"]].drop_duplicates(["Web_Name", "Team_Short"])
     merged = points.merge(current, left_on=["Player", "Team"], right_on=["Web_Name", "Team_Short"], how="left", validate="1:1")
     # A part 1 run after part 2 can rename a player (a namesake joined, so fetch_bootstrap gave both initials, §5.1):
@@ -143,7 +146,7 @@ def build_projection(fpl, gws):
     merged["ID"] = merged["ID"].astype(int)
     assert merged["ID"].is_unique and (merged["Pos"] == merged["Live_Pos"]).all()
 
-    minutes = pd.read_csv(paths.current_file("minutes.csv", root=_DATA), encoding="utf-8-sig")
+    minutes = pd.read_csv(paths.current_file("minutes.csv", root=data), encoding="utf-8-sig")
     minutes = minutes[minutes["BV"] != NOT_IN_FPL_BV]
     # minutes.csv may be newer than the projections and list players FPL added since; those have no points to plan with.
     assert minutes["ID"].is_unique and set(merged["ID"]) <= set(minutes["ID"])
@@ -228,14 +231,14 @@ def plan_weeks(fpl, horizon=HORIZON, covered=None):
     return gws
 
 
-def load_state(team_file=TEAM_FILE, horizon=HORIZON):
+def load_state(team_file=TEAM_FILE, horizon=HORIZON, data=None):
     fpl = fetch(f"{BASE_URL}/bootstrap-static/")
     fixtures = fetch(f"{BASE_URL}/fixtures/")
-    gws = plan_weeks(fpl, horizon)
+    gws = plan_weeks(fpl, horizon, projected_weeks(data))
     with open(team_file, encoding="utf-8-sig") as f:
         team = json.load(f)
     check_team_fresh(team_saved_utc(team_file), fpl["events"])
-    projection = build_projection(fpl, gws)
+    projection = build_projection(fpl, gws, data)
     check_team(team, fpl, projection)
     return fpl, fixtures, team, gws, projection
 
@@ -325,13 +328,13 @@ def partial_writer(out_dir, run, expected):
     return on_solution
 
 
-def cover_inputs(projection, gws):
+def cover_inputs(projection, gws, data=None):
     """({(id, gw): chance of 0 minutes}, {(id, gw): points}, {id: G/D/M/F}, availability report) for the cover terms.
 
     A player FPL Review gives no fixture (none in its breakdown) plays 0 minutes when his xMins are 0; otherwise his
     chance is taken as 0.
     """
-    p0, report = availability.zero_minute_probabilities(gws, _DATA)
+    p0, report = availability.zero_minute_probabilities(gws, _DATA if data is None else data)
     points, positions = {}, {}
     for row in projection.to_dict("records"):
         positions[row["ID"]] = row["Pos"]
@@ -351,12 +354,12 @@ def progress(text):
     print(f"{solve_modes.PROGRESS} {text}", flush=True)
 
 
-def solve_with_cover(data, options, mode, projection, gws, on_solution=None, exclude=()):
+def solve_with_cover(data, options, mode, projection, gws, on_solution=None, exclude=(), source=None):
     """Fast passes until the plan's XI, bench and captain stop changing, then the chosen mode with the last terms.
 
-    Returns (results, cover record for cover.json).
+    source: the folder the projections came from, if not data/current. Returns (results, cover record for cover.json).
     """
-    p0, points, positions, report = cover_inputs(projection, gws)
+    p0, points, positions, report = cover_inputs(projection, gws, source)
     fast = {**options, **solve_modes.solver_options("fast")}
     passes, terms, shape = [], {}, None
     for k in range(COVER_PASSES):
@@ -393,11 +396,12 @@ def main():
     parser.add_argument("--out", type=Path)
     parser.add_argument("--partial", action="store_true")
     parser.add_argument("--prices", action="store_true")
+    parser.add_argument("--data", type=Path, help="projections to plan with, laid out like data/current (default)")
     args = parser.parse_args()
     started = time.monotonic()
     progress("Getting FPL's data and your squad ready")
 
-    fpl, fixtures, team, gws, projection = load_state(args.team, args.horizon)
+    fpl, fixtures, team, gws, projection = load_state(args.team, args.horizon, args.data)
     constraints = json.loads(args.constraints.read_text(encoding="utf-8")) if args.constraints else NO_CONSTRAINTS
     constraints = {**NO_CONSTRAINTS, **constraints}
     constraints["prices"] = bool(constraints["prices"] or args.prices)
@@ -438,6 +442,8 @@ def main():
     (out_dir / "constraints.json").write_text(json.dumps(constraints, indent=2), encoding="utf-8")
     run = {"mode": args.mode, "measured": solve_modes.MEASURED.get(args.mode), "pool_size": len(data["merged_data"]), "team_file": str(args.team), "team_data_saved_utc": team_saved_utc(args.team).isoformat(),
            "settings": {k: v for k, v in options.items() if k not in PRICE_OPTIONS}}
+    if args.data:
+        run["data"] = str(args.data)  # replay_plans.py checks the plan's points against the same projections
     if args.partial:
         shutil.rmtree(out_dir / "partial", ignore_errors=True)
         options["on_solution"] = partial_writer(out_dir, run, options.get("num_iterations", 1))
@@ -447,7 +453,7 @@ def main():
     prepared = time.monotonic()
     if use_cover:
         on_solution = options.pop("on_solution", None)
-        results, record = solve_with_cover(data, options, args.mode, projection, gws, on_solution, exclude)
+        results, record = solve_with_cover(data, options, args.mode, projection, gws, on_solution, exclude, args.data)
         if record:
             (out_dir / "cover.json").write_text(json.dumps(record, indent=1), encoding="utf-8")
             run["cover_passes"] = len(record["passes"])

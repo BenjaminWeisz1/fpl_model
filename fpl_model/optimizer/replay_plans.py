@@ -64,7 +64,9 @@ def load_inputs(folder, team_file=None, check_source=True):
     projection = pd.read_csv(folder / "projection.csv", encoding="utf-8")
     gws = sorted(int(c.split("_")[0]) for c in projection.columns if c.endswith("_Pts"))
     if check_source:
-        source = pd.read_csv(paths.current_file("predicted_points.csv"), encoding="utf-8-sig")
+        summary = folder / "solver_summary.json"
+        data = json.loads(summary.read_text(encoding="utf-8")).get("data") if summary.exists() else None
+        source = pd.read_csv(paths.current_file("predicted_points.csv", root=Path(data) if data else paths.CURRENT), encoding="utf-8-sig")
         source = source.set_index(["Player", "Team"])
     points = {}
     for values in projection.to_dict("records"):

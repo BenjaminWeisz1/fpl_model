@@ -100,28 +100,26 @@ def __getattr__(name):
 
 def assign_bonus(bps_matrix):
     """bps_matrix: (n_players, n_draws). Returns bonus_matrix of the same
-    shape, applying the official tie rules per draw."""
-    n_players, n_draws = bps_matrix.shape
+    shape, applying the official tie rules per draw.
+
+    Standard competition ranking: rank 1, 2, 3 pays 3, 2, 1 and tied players share the higher rank, so 3,3,1 and
+    3,2,2 occur and a three-way tie for first leaves nothing (§183).
+    """
+    n_players = len(bps_matrix)
+    top = -np.sort(-bps_matrix, axis=0)[:3]
     bonus = np.zeros_like(bps_matrix)
-
-    for d in range(n_draws):
-        col = bps_matrix[:, d]
-        order = np.argsort(-col)  # descending
-        sorted_bps = col[order]
-
-        # Standard competition ranking: rank 1, 2, 3 pays 3, 2, 1 and tied players share the
-        # higher rank, so 3,3,1 and 3,2,2 occur and a three-way tie for first leaves nothing (§183).
-        _, first_idx = np.unique(-sorted_bps, return_index=True)
-        group_starts = np.append(np.sort(first_idx), n_players)
-        for rank, stop in zip(group_starts[:-1], group_starts[1:]):
-            if rank >= 3:
-                break
-            bonus[order[rank:stop], d] = 3 - rank
+    for place in range(min(3, n_players) - 1, -1, -1):  # the best place last, so ties keep the higher rank
+        bonus[bps_matrix == top[place]] = 3 - place
     return bonus
 
 
-def simulate_match(match_players, exp_gc_home, exp_gc_away, home_team, n_draws):
-    """match_players: DataFrame of all D/M/F/G players in this fixture (both teams)."""
+def simulate_match(match_players, exp_gc_home, exp_gc_away, home_team, n_draws, draws=None):
+    """match_players: DataFrame of all D/M/F/G players in this fixture (both teams).
+
+    draws: a random generator to use instead of the module's (fpl_model/edits passes one whose draws don't move when
+    an input does).
+    """
+    gen = rng if draws is None else draws
     c = league_constants()
     n = len(match_players)
     pos = match_players["Pos"].values
@@ -137,7 +135,7 @@ def simulate_match(match_players, exp_gc_home, exp_gc_away, home_team, n_draws):
     goal_bps_rate = np.array([GOAL_BPS.get(p, 0) for p in pos])
     cs_bps_rate = np.array([CS_BPS.get(p, 0) for p in pos])
 
-    u = rng.random((n, n_draws))
+    u = gen.random((n, n_draws))
     played_any = u < p1[:, None]
     played_full = u < p60[:, None]
     minutes_drawn = np.where(played_full, c.minutes_full, np.where(played_any, c.minutes_short, 0))
@@ -145,22 +143,22 @@ def simulate_match(match_players, exp_gc_home, exp_gc_away, home_team, n_draws):
 
     minute_frac = minutes_drawn / 90.0
 
-    goals = rng.poisson(np.clip(npg90[:, None] * minute_frac, 0, None))
-    assists = rng.poisson(np.clip(ast90[:, None] * minute_frac, 0, None))
+    goals = gen.poisson(np.clip(npg90[:, None] * minute_frac, 0, None))
+    assists = gen.poisson(np.clip(ast90[:, None] * minute_frac, 0, None))
     goal_bps = goals * goal_bps_rate[:, None]
     assist_bps = assists * ASSIST_BPS
 
     # PenAttempts already carries minutes (§183), so this is the same expected number, on draws he plays.
     pen_given_played = np.divide(pen_att, p1, out=np.zeros(n), where=p1 > 0).clip(max=1)
-    pen_taken = played_any & (rng.random((n, n_draws)) < pen_given_played[:, None])
-    pen_scored = pen_taken & (rng.random((n, n_draws)) < c.pen_conversion)
+    pen_taken = played_any & (gen.random((n, n_draws)) < pen_given_played[:, None])
+    pen_scored = pen_taken & (gen.random((n, n_draws)) < c.pen_conversion)
     pen_missed = pen_taken & ~pen_scored
     pen_goal_bps = pen_scored * PEN_GOAL_BPS
     pen_miss_bps = pen_missed * MISS_PEN_BPS
 
     mu_scaled = mu90[:, None] * minute_frac
     r = np.clip(3 * mu_scaled, 1e-6, None)
-    defcon_count = rng.negative_binomial(r, 0.75)
+    defcon_count = gen.negative_binomial(r, 0.75)
     defcon_bps = defcon_count // 3
 
     home_mask = team == home_team
@@ -168,8 +166,8 @@ def simulate_match(match_players, exp_gc_home, exp_gc_away, home_team, n_draws):
     # unlisted players, so scorers and clean sheets agree (CHANGELOG §71, §145).
     e_player = npg90 * (p60 * c.minutes_full + (p1 - p60) * c.minutes_short) / 90 + pen_att * c.pen_conversion
     scored = goals + pen_scored
-    goals_conceded_home = scored[~home_mask].sum(axis=0) + rng.poisson(max(exp_gc_home - e_player[~home_mask].sum(), 0), n_draws)
-    goals_conceded_away = scored[home_mask].sum(axis=0) + rng.poisson(max(exp_gc_away - e_player[home_mask].sum(), 0), n_draws)
+    goals_conceded_home = scored[~home_mask].sum(axis=0) + gen.poisson(max(exp_gc_home - e_player[~home_mask].sum(), 0), n_draws)
+    goals_conceded_away = scored[home_mask].sum(axis=0) + gen.poisson(max(exp_gc_away - e_player[home_mask].sum(), 0), n_draws)
     team_goals_conceded = np.where(home_mask[:, None], goals_conceded_home[None, :], goals_conceded_away[None, :])
 
     # Current 2026/27 keeper save model: 2 BPS per save; penalty saves are scored as 7 BPS
@@ -186,10 +184,10 @@ def simulate_match(match_players, exp_gc_home, exp_gc_away, home_team, n_draws):
         save_mult = match_players["GK_Save_Mult"].values if "GK_Save_Mult" in match_players else np.ones(n)
         gk_save_rate = np.clip(c.gk_saves_per_90 * save_mult[gk_mask][:, None] * minute_frac[gk_mask], 0, None)
         gk_saves = np.zeros_like(minutes_bps, dtype=float)
-        gk_saves[gk_mask] = (rng if SAVE_RNG is None else SAVE_RNG).poisson(gk_save_rate)
+        gk_saves[gk_mask] = (gen if SAVE_RNG is None else SAVE_RNG).poisson(gk_save_rate)
 
         pen_save_prob = np.where(gk_active, c.pen_save_rate, 0.0)
-        pen_save_draw = rng.random((n, n_draws)) < pen_save_prob
+        pen_save_draw = gen.random((n, n_draws)) < pen_save_prob
         gk_pen_save_bps = np.where(gk_active & pen_save_draw, PEN_SAVE_BPS, 0)
         gk_save_bps = np.where(gk_active, gk_saves * SAVE_BPS, 0)
         gk_save_bps = gk_save_bps + gk_pen_save_bps
@@ -201,10 +199,10 @@ def simulate_match(match_players, exp_gc_home, exp_gc_away, home_team, n_draws):
     # draw sees each team goal with probability minute_frac.
     gc_bps_rate = np.where(np.isin(pos, ["D", "G"]), GC_BPS, 0)
     on_pitch_gc = np.where(played_full, team_goals_conceded,
-                           rng.binomial(team_goals_conceded, minute_frac))
+                           gen.binomial(team_goals_conceded, minute_frac))
     gc_bps = played_any * on_pitch_gc * gc_bps_rate[:, None]
 
-    residual_bps = rng.normal(resid_mean[:, None], resid_std[:, None], size=(n, n_draws))
+    residual_bps = gen.normal(resid_mean[:, None], resid_std[:, None], size=(n, n_draws))
     residual_bps = np.where(played_any, residual_bps, 0)
 
     # Pass bands (§68) on 60+ draws. Skipped entirely when inactive (all P0 = 1), so the
@@ -213,7 +211,7 @@ def simulate_match(match_players, exp_gc_home, exp_gc_away, home_team, n_draws):
     pass_band_bps = 0
     if np.any(band_probs[:, 0] < 1):
         cum = np.cumsum(band_probs, axis=1)
-        u = rng.random((n, n_draws))
+        u = gen.random((n, n_draws))
         index = (u[:, :, None] > cum[:, None, :]).sum(axis=2).clip(max=3)
         pass_band_bps = np.where(played_full, PASS_BANDS[index], 0)
 

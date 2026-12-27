@@ -31,7 +31,7 @@ window.Planner = (function () {
   let gws = null;      // the weeks the solver can plan: from the next deadline on
   let asked = false;   // a saved team has been loaded (or tried) since the page opened
 
-  const loading = Promise.all([fetchJson("data/projections.json"), fetchJson("data/teams.json"), deadlinesLoaded])
+  const read = () => Promise.all([fetchJson("data/projections.json"), fetchJson("data/teams.json"), deadlinesLoaded])
     .then(([projections, teams, deadlines]) => {
       const points = projections.players.flatMap((p) => p.points);
       data = {
@@ -44,6 +44,7 @@ window.Planner = (function () {
       addPlayers(projections.players.filter((p) => p.id).map((p) => ({ ...p, now: p.price })));
       addPlayers(offered);
     });
+  const loading = read();
 
   // Projections cover everyone who can be bought; the solver's list adds today's prices and FPL's own names.
   let offered = [];
@@ -687,5 +688,7 @@ window.Planner = (function () {
     $("view-planner").innerHTML = `<p class="note">Could not load the projections (${esc(error.message)}).</p>`;
   });
 
-  return { setTeam, setPlans, setPlayers, open, opened };
+  const refresh = () => loading.then(read).then(draw).catch(() => {});  // after the user edits the model (edits.js)
+
+  return { setTeam, setPlans, setPlayers, open, opened, refresh };
 })();

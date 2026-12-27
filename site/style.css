@@ -513,3 +513,17 @@ table.heat tr:hover td.name { background: #f0f2f6; }
   .pl-value b { font-size: 15px; }
   .pl-value span { font-size: 11px; }
 }
+
+/* The user's edits (edits.js, local site only) */
+.edits { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 0 0 10px; font-size: 13px; min-height: 26px; }
+.edits[hidden] { display: none; }
+.edit-chip { background: #e8edfb; color: #1a3fb0; border-radius: 12px; padding: 1px 3px 1px 10px; }
+.edit-chip button { border: none; background: none; color: inherit; font-size: 15px; line-height: 1; padding: 2px 7px; cursor: pointer; border-radius: 10px; }
+.edit-chip button:hover { background: #1a3fb0; color: #fff; }
+.edits .bad { color: #a32a1d; }
+table.heat td.moved { color: #1a3fb0; font-weight: 700; }
+table.heat td small { display: block; font-size: 10px; line-height: 1.1; color: #4c5466; }
+table.heat td.edit input[data-edit] { border-color: rgba(29, 35, 48, .18); background: rgba(255, 255, 255, .35); }
+table.heat td.edit input[data-edit]:hover { border-color: var(--muted); }
+table.heat td.edit input[data-edit]:focus { border-color: var(--accent); background: #fff; outline: none; }
+#p-table td.edit input { width: 40px; }

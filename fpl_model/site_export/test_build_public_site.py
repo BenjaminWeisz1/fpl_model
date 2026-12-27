@@ -1,7 +1,7 @@
 import pytest
 
 from fpl_model import paths
-from fpl_model.site_export.build_public_site import add_solver_api, strip_solver
+from fpl_model.site_export.build_public_site import ASSETS, SOLVER_ASSETS, add_solver_api, strip_edits, strip_solver
 
 API = {"api": "https://fpl-solver-api-abc.europe-west1.run.app/", "solve": "https://fpl-solver-run-abc.europe-west1.run.app",
        "solves_at_once": 2}
@@ -28,3 +28,9 @@ def test_add_solver_api_refuses_plain_http():
     html = (paths.SITE / "index.html").read_text(encoding="utf-8")
     with pytest.raises(SystemExit):
         add_solver_api(html, {**API, "solve": "http://localhost:8080"})
+
+
+def test_the_public_copy_has_no_editing():
+    html = (paths.SITE / "index.html").read_text(encoding="utf-8")
+    assert "edits.js" in html and "edits.js" not in strip_edits(html)
+    assert "edits.js" not in ASSETS + SOLVER_ASSETS

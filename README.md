@@ -112,6 +112,8 @@ The Solver runs as two Cloud Run services: one for the long solves (each solve i
 containers at once) and one for the quick calls. The static copy's Solver page calls them, or it leaves the Solver out
 if it isn't deployed. Nothing is public until the upload: that puts the copy on Cloudflare Pages as the public site,
 <https://benjamins-fpl-model.pages.dev/>. `python run_site.py` reopens the local site without re-exporting.
+On the local site only, start chances, player ratings and team ratings can be edited; the points, Planner and Solver
+follow. The model's own files never change, and the edits are set aside at each deadline and can be restored.
 The Solver's Deep mode values the bench and vice-captain by each player's chance of not playing (adopted after it
 gave better plans for 27 of 28 sampled squads); Fast keeps fixed bench weights.
 
@@ -137,6 +139,7 @@ fpl_model/                 the package: every pipeline stage, as python -m fpl_m
   assemble/                simulation features and predicted points
   optimizer/               transfer optimizer around a vendored open-fpl-solver
   site_export/             JSON export for the website
+  edits/                   recalculates points when start chances or ratings are edited on the local site
   solio/                   weekly Solio benchmark import (compared against, never a target)
   eda/                     exploratory charts run on demand by run_eda.py (set pieces, keeper shot-stopping, finishing, home/away bias), feeding no model
   config.py, paths.py      settings and data folders, each declared once

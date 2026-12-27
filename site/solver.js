@@ -30,6 +30,7 @@
 
   let state = null;       // /api/solver/state
   let loaded = null;      // /api/solver/team result
+  let asked = null;       // the request that loaded it
   let base = [];          // the loaded squad's player ids before this week's changes
   let made = [];          // transfers already made this week, {out, in}: FPL hides them until the deadline (§324)
   let unsaved = false;    // changes entered but not yet applied to the squad
@@ -142,6 +143,7 @@
       const result = await post("/api/solver/team", body);
       if (!result.ok) { notice(messageBox, result.message); return false; }
       loaded = result;
+      asked = body;
     } catch (error) {
       notice(messageBox, `Lost contact with the server: ${error.message}`);
       return false;
@@ -582,6 +584,25 @@
     set(keep.get("solver.help") === null ? !keep.get("solver.id") : keep.get("solver.help") === "1");  // open on a first visit
   }
 
+  // The user edited the model (edits.js, local site only): new expected points, fetched when the page is next open. A
+  // plan on screen keeps the figures it was made with, so it can't be followed by an alternative.
+  let outdated = false;
+  async function edited(first = false) {
+    if (first !== true) outdated = true;
+    if (!state || state.error || !outdated || location.hash !== "#solver") return;
+    outdated = false;
+    if (plans.length) {
+      request = null;
+      $("s-another-wrap").hidden = true;
+      notice("s-run-msg", "This plan was made before your latest edits. Solve again to use them.", "info");
+    }
+    const fresh = await (await fetch(url("/api/solver/state"), { cache: "no-store" })).json();
+    if (fresh.error) return;
+    state = fresh;
+    if (asked && await fetchTeam(asked, "s-team-msg")) squadReady();
+  }
+  window.addEventListener("hashchange", () => edited(true));
+
   async function start() {
     try {
       state = await (await fetch(url("/api/solver/state"), { cache: "no-store" })).json();
@@ -654,6 +675,6 @@
     if (!API) poll();  // a solve may already be running (e.g. after a page reload); a finished one is not shown
     return true;
   }
-  window.SolverLink = { ready: start(), load: loadTeam };  // ready: whether the solver can be used
+  window.SolverLink = { ready: start(), load: loadTeam, edited };  // ready: whether the solver can be used
   window.Planner.opened();
 })();

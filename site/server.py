@@ -12,6 +12,10 @@ fpl_model/optimizer/solver_jobs.py (one at a time, in the background):
     GET  /api/solver/plan    the replay-checked plan the page draws (plan.json)
     POST /api/solver/cancel
     GET  /solver/plans       the last run's replay-checked plans.html (while solving: the plans finished so far)
+and the user's edits to the model (fpl_model/edits), which the public site doesn't have:
+    GET  /api/edits          {"state": "loading" | "off" | "ready", ...}: the edits in use
+    POST /api/edits          {"changes": [...]} | {"reset": true} | {"restore": true} -> the same
+    GET  /data/projections.json, ratings.json, teams.json    recalculated with the edits
 site/data/ is written by part 3 (run_site_export.py) and never edited by hand. Ctrl+C stops the server.
 Run it by path: this folder is named "site", so it is not imported as a package (it would shadow Python's
 own site module).
@@ -26,9 +30,12 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))  # the repo root, so the fpl_model package imports
-from fpl_model.optimizer import solver_jobs, team_source  # noqa: E402  (needs the sys.path line above)
+from fpl_model.edits.service import PAGES, EditService  # noqa: E402  (needs the sys.path line above)
+from fpl_model.optimizer import solver_jobs, team_source  # noqa: E402
 
 PORT = 8766  # the optimizer page uses 8765
+EDITS = EditService()
+EDITED_PAGES = {f"/data/{name}.json": name for name in PAGES}
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -42,7 +49,7 @@ class Handler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def _json(self, value, status=200):
-        data = json.dumps(value).encode("utf-8")
+        data = json.dumps(value, ensure_ascii=False).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
@@ -53,7 +60,16 @@ class Handler(SimpleHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path.endswith(".py"):
             self.send_error(404)
+        elif path in EDITED_PAGES:
+            page = EDITS.page(EDITED_PAGES[path])
+            if page is None:
+                super().do_GET()  # part 3's own file, until the model is loaded
+            else:
+                self._json(page)
+        elif path == "/api/edits":
+            self._json(EDITS.status())
         elif path == "/api/solver/state":
+            EDITS.settle()
             self._json(solver_jobs.page_state())
         elif path == "/api/solver/job":
             self._json(solver_jobs.JOB.status())
@@ -84,12 +100,19 @@ class Handler(SimpleHTTPRequestHandler):
             return
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         path = self.path.split("?")[0]
-        if path == "/api/solver/team":
+        if path == "/api/edits":
+            try:
+                self._json({"ok": True, **EDITS.change(body)})
+            except ValueError as error:
+                self._json({"ok": False, "message": str(error)})
+        elif path == "/api/solver/team":
+            EDITS.settle()
             try:
                 self._json({"ok": True, **solver_jobs.load_team(body)})
             except (team_source.TeamError, ValueError, OSError, KeyError) as error:
                 self._json({"ok": False, "message": str(error) or type(error).__name__})
         elif path == "/api/solver/solve":
+            EDITS.settle()
             problem = solver_jobs.JOB.start(body)
             self._json({"ok": problem is None, "message": problem})
         elif path == "/api/solver/cancel":
@@ -108,6 +131,7 @@ def main(argv=None):
     if not (HERE / "data" / "projections.json").exists():
         print("site/data/projections.json is missing; run python run_site_export.py first")
         return 1
+    EDITS.start()
     server = ThreadingHTTPServer(("127.0.0.1", port), partial(Handler, directory=str(HERE)))
     url = f"http://127.0.0.1:{port}/"
     print(f"Website: {url}  (Ctrl+C to stop)", flush=True)

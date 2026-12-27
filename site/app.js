@@ -147,11 +147,58 @@ function headerCell(state, key, label, { cls = "", extra = "", style = "" } = {}
   return `<th data-key="${esc(key)}" class="${cls}${sorted}"${style ? ` style="${style}"` : ""}>${extra}<span class="h">${label}</span></th>`;
 }
 
+// ── Editable cells (local site only: edits.js) ───────────────────────────────
+const canEdit = () => Boolean(window.Edits && window.Edits.available());
+
+// An editable cell. `text` is the figure in use, `model` the model's own when it differs; key is what commit() gets.
+function editCell(key, text, { model, background = "", title = "", under = "", cls = "" } = {}) {
+  const tip = [title, model === undefined ? "" : `Model: ${model}`].filter(Boolean).join("\n");
+  return `<td class="edit ${cls}${model === undefined ? "" : " edited"}" style="background:${background}" title="${esc(tip)}">` +
+    `<input type="text" inputmode="decimal" value="${text}" data-edit="${esc(key)}" data-model="${model ?? text}">${under}</td>`;
+}
+
+// What the model says where an edit has moved a figure: a tooltip line, and the class that marks the cell.
+const movedFrom = (text, model) => (model === undefined || model === text ? null : model);
+
+// Handles a table's editable cells: commit(key, number or null for the model's) runs when one is left or Enter is
+// pressed. redraw(draw) keeps the cell being typed in, since the recalculated figures arrive while the user types on.
+function editing(table, commit) {
+  let drawing = false;
+  const send = (input) => {
+    if (drawing || !input.matches("input[data-edit]") || input.value === input.defaultValue) return;
+    const typed = input.value.trim().replace(",", ".").replace(/%$/, "");
+    if (typed !== "" && !Number.isFinite(Number(typed))) { input.value = input.defaultValue; return; }
+    input.defaultValue = input.value;
+    commit(input.dataset.edit, typed === "" || typed === input.dataset.model ? null : Number(typed));
+  };
+  table.addEventListener("focusin", (e) => { if (!drawing && e.target.matches("input[data-edit]")) e.target.select(); });
+  table.addEventListener("focusout", (e) => send(e.target));
+  table.addEventListener("keydown", (e) => {
+    if (!e.target.matches("input[data-edit]")) return;
+    if (e.key === "Escape") e.target.value = e.target.defaultValue;
+    if (e.key === "Enter" || e.key === "Escape") e.target.blur();
+  });
+  return (draw) => {
+    const active = table.contains(document.activeElement) && document.activeElement.matches("input[data-edit]") ? document.activeElement : null;
+    const kept = active && { key: active.dataset.edit, typed: active.value === active.defaultValue ? null : active.value, from: active.selectionStart, to: active.selectionEnd };
+    drawing = true;
+    draw();
+    const again = kept && [...table.querySelectorAll("input[data-edit]")].find((i) => i.dataset.edit === kept.key);
+    if (again) {
+      again.focus({ preventScroll: true });
+      if (kept.typed !== null) again.value = kept.typed;
+      again.setSelectionRange(kept.typed === null ? 0 : kept.from, kept.typed === null ? again.value.length : kept.to);
+    }
+    drawing = false;
+  };
+}
+
 // ── Projections ──────────────────────────────────────────────────────────────
 // Probabilities show as % per week; their Total is the expected count (a sum). Penalty share: average.
 const STATS = {
   points:  { week: (v) => v.toFixed(1), total: (v) => v.toFixed(1), totalLabel: "Total" },
   minutes: { week: (v) => v.toFixed(0), total: (v) => v.toFixed(0), totalLabel: "Total" },
+  start:   { week: (v) => (v * 100).toFixed(0), total: (v) => (v * 100).toFixed(0), totalLabel: "Average", average: true, playedOnly: true },
   goals:   { week: (v) => v.toFixed(2), total: (v) => v.toFixed(2), totalLabel: "Total" },
   assists: { week: (v) => v.toFixed(2), total: (v) => v.toFixed(2), totalLabel: "Total" },
   pens:    { week: (v) => v.toFixed(2), total: (v) => v.toFixed(2), totalLabel: "Average", average: true },
@@ -161,17 +208,19 @@ const STATS = {
 
 function projectionsPage(data, deadlines) {
   const rounds = data.meta.rounds;  // every exported week; values are indexed by it
-  const players = data.players;
+  let players = data.players;
+  const id = (p) => `${p.name}|${p.team}`;
   const prices = players.map((p) => p.price);
   const state = { stat: "points", search: "", sortKey: "total", sortAsc: false };
+  let held = null;  // the rows' order while the user edits, so a row doesn't jump away from under them
 
   const render = () => draw();
   const weekKeys = openRounds(rounds, deadlines).map(String);
   // Any change of stat, filter or weeks returns the table to its default order, Total descending.
-  const resort = () => { state.sortKey = "total"; state.sortAsc = false; draw(); };
+  const resort = () => { state.sortKey = "total"; state.sortAsc = false; held = null; draw(); };
   const weeks = hideable(weekKeys, document.getElementById("p-restore"), (k) => `GW${k}`, resort, null,
     PHONE ? weekKeys.slice(PHONE_WEEKS) : []);
-  const showSort = phoneSort(document.getElementById("p-sort"), state, () => draw());
+  const showSort = phoneSort(document.getElementById("p-sort"), state, () => { held = null; draw(); });
   const team = selectFilter(document.getElementById("p-team"), teamOptions(data.teams), resort);
   const pos = selectFilter(document.getElementById("p-pos"), POSITIONS, resort);
   const price = priceSlider(document.getElementById("p-price"), Math.min(...prices), Math.max(...prices), resort);
@@ -180,15 +229,24 @@ function projectionsPage(data, deadlines) {
 
   const table = document.getElementById("p-table");
   table.addEventListener("click", (e) => {
-    if (weeks.click(e)) return;
+    if (weeks.click(e) || e.target.closest("input")) return;
     const th = e.target.closest("th[data-key]");
     if (!th) return;
     const key = th.dataset.key;
     if (state.sortKey === key) state.sortAsc = !state.sortAsc;
     else { state.sortKey = key; state.sortAsc = ["name", "pos", "team"].includes(key); }
+    held = null;
     render();
   });
+  // Start %: a week's cell, or the average's to set every week shown.
+  const redraw = editing(table, (key, value) => {
+    const [player, week] = key.split("#");
+    const p = players.find((x) => id(x) === player);
+    const shown = weeks.shown().map(Number).filter((r) => p.start[rounds.indexOf(r)] !== null);
+    window.Edits.change([{ stat: "start", id: p.id, weeks: week === "all" ? shown : [Number(week)], value: value === null ? null : value / 100 }]);
+  });
 
+  let order = [];
   function draw() {
     showSort();
     const shown = weeks.shown().map((r) => rounds.indexOf(Number(r)));
@@ -199,9 +257,11 @@ function projectionsPage(data, deadlines) {
     for (const p of players) {
       if (!team.has(p.team) || !pos.has(p.pos) || p.price < pLo || p.price > pHi) continue;
       if (state.search && !norm(p.name).includes(state.search)) continue;
+      if (!p[state.stat]) continue;  // no start chances: a player FPL Review doesn't list
       const values = shown.map((i) => p[state.stat][i]);
       const sum = values.reduce((a, v) => a + (v ?? 0), 0);
-      const total = shown.length ? (fmt.average ? sum / shown.length : sum) : 0;
+      const games = fmt.playedOnly ? values.filter((v) => v !== null).length : shown.length;
+      const total = games ? (fmt.average ? sum / games : sum) : 0;
       rows.push({ p, values, total });
     }
 
@@ -213,6 +273,8 @@ function projectionsPage(data, deadlines) {
       const c = typeof x === "string" ? x.localeCompare(y) : x - y;
       return (state.sortAsc ? c : -c) || b.total - a.total;
     });
+    if (held) rows.sort((a, b) => (held.get(id(a.p)) ?? Infinity) - (held.get(id(b.p)) ?? Infinity) || 0);
+    order = rows.map((r) => id(r.p));
 
     // Scales follow the rows and columns shown: all week columns together, Total separately.
     const weekScale = Heatmap.scale(rows.flatMap((r) => r.values));
@@ -242,15 +304,42 @@ function projectionsPage(data, deadlines) {
         // Expected fixtures: 2 for a double, 1.06 with a possible match at 6%. Only whole matches are marked (×2 for
         // 2 or 2.06); a possible match shows in the tooltip only.
         const dgw = p.fixtures[i] >= 2 ? `<sup class="dgw">×${Math.floor(p.fixtures[i])}</sup>` : "";
-        const top = best.length && v === best[j] ? ' class="best"' : "";
-        html += `<td${top} title="${esc(p.opponents[i].join(", "))}" style="background:${Heatmap.colour(v, weekScale)}">${fmt.week(v)}${dgw}</td>`;
+        const model = p.model && p.model[state.stat] ? p.model[state.stat] : null;  // the model's own, where edits moved them
+        const from = model && model[i] !== null ? movedFrom(fmt.week(v), fmt.week(model[i])) : null;
+        const games = p.opponents[i].join(", "), background = Heatmap.colour(v, weekScale);
+        if (state.stat === "start") {
+          const minutes = `${p.minutes[i].toFixed(0)} min`;
+          html += canEdit() && p.id ? editCell(`${id(p)}#${rounds[i]}`, fmt.week(v), { model: from ?? undefined, background, title: games, under: `<small>${minutes}</small>` })
+            : `<td title="${esc(games)}" style="background:${background}">${fmt.week(v)}<small>${minutes}</small></td>`;
+          return;
+        }
+        const cls = [best.length && v === best[j] ? "best" : "", from === null ? "" : "moved"].filter(Boolean).join(" ");
+        html += `<td${cls ? ` class="${cls}"` : ""} title="${esc(games)}${from === null ? "" : `\nModel: ${from}`}" style="background:${background}">${fmt.week(v)}${dgw}</td>`;
       });
-      html += `<td class="total" style="background:${Heatmap.colour(r.total, totalScale)}">${fmt.total(r.total)}</td></tr>`;
+      const modelTotal = p.model && p.model[state.stat] ? shown.reduce((a, i) => a + (p.model[state.stat][i] ?? 0), 0) / (fmt.average ? Math.max(1, fmt.playedOnly ? r.values.filter((v) => v !== null).length : shown.length) : 1) : null;
+      const from = modelTotal === null ? null : movedFrom(fmt.total(r.total), fmt.total(modelTotal));
+      const background = Heatmap.colour(r.total, totalScale);
+      html += (state.stat === "start" && canEdit() && p.id && shown.length
+        ? editCell(`${id(p)}#all`, fmt.total(r.total), { model: from ?? undefined, background, title: "Sets every week shown", cls: "total" })
+        : `<td class="total${from === null ? "" : " moved"}"${from === null ? "" : ` title="Model: ${from}"`} style="background:${background}">${fmt.total(r.total)}</td>`) + "</tr>";
     });
     table.innerHTML = html + "</tbody>";
   }
 
   draw();
+  return {
+    update(fresh, hold) {
+      players = fresh.players;
+      // Start % takes the place of minutes, which its cells show too, once there are start chances.
+      const minutes = document.querySelector('#p-stat option[value="minutes"]');
+      if (minutes && players.some((p) => p.start)) {
+        minutes.value = "start"; minutes.textContent = "Start %";
+        if (state.stat === "minutes") state.stat = "start";
+      }
+      held = hold ? new Map(order.map((k, n) => [k, n])) : null;
+      redraw(draw);
+    },
+  };
 }
 
 // ── Player ratings ───────────────────────────────────────────────────────────
@@ -274,8 +363,14 @@ function goalsPer90(p, share) { return p.npg + share * p.team_att90 * p.conversi
 
 const MINUTE_THRESHOLDS = [0, 30, 45, 60];  // 0 = no filter
 
+const START_THRESHOLDS = [0, 25, 50, 75];
+const PERCENT_STATS = ["defcon"];
+const EDITED_STATS = ["npg", "assists", "defcon", "share"];
+
 function ratingsPage(data) {
-  const players = data.players;
+  let players = data.players;
+  let starts = false;  // the local site shows start chances in place of minutes
+  let held = null, order = [];  // as on Projections
   const id = (p) => `${p.name}|${p.team}`;
   const saved = store.get(EDITS_KEY);
   const fresh = saved && saved.generated === data.meta.generated_utc;
@@ -284,7 +379,7 @@ function ratingsPage(data) {
   const state = { search: "", sortKey: "ga", sortAsc: false };
   const prices = players.map((p) => p.price);
 
-  const render = () => draw();
+  const render = () => { held = null; draw(); };
   const labels = Object.fromEntries(RATING_COLUMNS.map((c) => [c.key, c.label]));
   const cols = hideable(RATING_COLUMNS.map((c) => c.key), document.getElementById("r-restore"), (k) => labels[k], render, HIDDEN_KEY,
     PHONE ? PHONE_HIDDEN_RATINGS : []);
@@ -311,6 +406,11 @@ function ratingsPage(data) {
     else { state.sortKey = key; state.sortAsc = ["name", "pos", "team"].includes(key); }
     render();
   });
+  const redraw = editing(table, (key, value) => {
+    const [player, stat] = key.split("#");
+    const p = players.find((x) => id(x) === player);
+    window.Edits.change([{ stat, id: p.id, value: value !== null && PERCENT_STATS.includes(stat) ? value / 100 : value }]);
+  });
   table.addEventListener("change", (e) => {
     const input = e.target.closest("input[data-player]");
     if (!input) return;
@@ -322,9 +422,9 @@ function ratingsPage(data) {
   });
 
   function values(p) {
-    const share = edits[id(p)] ?? p.share;
+    const share = window.Edits ? p.share : edits[id(p)] ?? p.share;
     const goals = goalsPer90(p, share);
-    return { minutes: p.minutes, share, npg: p.npg, goals, assists: p.assists, ga: goals + p.assists, cs: p.cs, defcon: p.defcon };
+    return { minutes: starts ? p.start : p.minutes, share, npg: p.npg, goals, assists: p.assists, ga: goals + p.assists, cs: p.cs, defcon: p.defcon };
   }
 
   function draw() {
@@ -333,7 +433,7 @@ function ratingsPage(data) {
     const [pLo, pHi] = price.range();
     const rows = players
       .filter((p) => team.has(p.team) && pos.has(p.pos) && p.price >= pLo && p.price <= pHi && (!state.search || norm(p.name).includes(state.search))
-        && (!Number(minutesSelect.value) || p.minutes > Number(minutesSelect.value)))
+        && (!Number(minutesSelect.value) || (starts ? 100 * (p.start ?? 0) : p.minutes) > Number(minutesSelect.value)))
       .map((p) => ({ p, v: values(p) }));
 
     if (labels[state.sortKey] && !cols.shown().includes(state.sortKey)) { state.sortKey = "ga"; state.sortAsc = false; }
@@ -344,6 +444,8 @@ function ratingsPage(data) {
       const c = typeof x === "string" ? x.localeCompare(y) : x - y;
       return (state.sortAsc ? c : -c) || b.v.ga - a.v.ga;
     });
+    if (held) rows.sort((a, b) => (held.get(id(a.p)) ?? Infinity) - (held.get(id(b.p)) ?? Infinity) || 0);
+    order = rows.map((r) => id(r.p));
 
     // Each column on its own scale, over the rows shown.
     const shownKeys = new Set(cols.shown());
@@ -361,14 +463,18 @@ function ratingsPage(data) {
       for (const c of shownCols) {
         const value = v[c.key];
         const bg = Heatmap.colour(value, scales[c.key]);
-        if (c.key === "share") {
+        const model = p.model ? { ...values({ ...p, ...p.model }) }[c.key] : undefined;
+        const from = value === null || value === undefined || model === undefined || model === null ? null : movedFrom(c.fmt(value), c.fmt(model));
+        if (value !== null && value !== undefined && EDITED_STATS.includes(c.key) && canEdit() && p.id) {
+          html += editCell(`${id(p)}#${c.key}`, c.fmt(value), { model: from ?? undefined, background: bg });
+        } else if (c.key === "share" && !window.Edits) {
           const edited = id(p) in edits;
           html += `<td class="edit${edited ? " edited" : ""}" style="background:${bg}" title="${edited ? `Model: ${p.share.toFixed(2)}` : "Edit to test a different share"}">` +
             `<input type="text" inputmode="decimal" value="${value.toFixed(2)}" data-player="${esc(id(p))}"></td>`;
         } else if (value === null || value === undefined) {
           html += `<td class="blank">–</td>`;
         } else {
-          html += `<td style="background:${bg}">${c.fmt(value)}</td>`;
+          html += `<td${from === null ? "" : ` class="moved" title="Model: ${from}"`} style="background:${bg}">${c.fmt(value)}</td>`;
         }
       }
       html += "</tr>";
@@ -377,13 +483,37 @@ function ratingsPage(data) {
   }
 
   draw();
+  return {
+    update(fresh, hold) {
+      players = fresh.players;
+      if (!starts && players.some((p) => typeof p.start === "number")) {
+        starts = true;
+        const column = RATING_COLUMNS.find((c) => c.key === "minutes");
+        column.label = labels.minutes = "Start %";
+        column.fmt = (v) => (100 * v).toFixed(0);
+        minutesSelect.innerHTML = START_THRESHOLDS.map((m) => `<option value="${m}">${m ? `Start over ${m}%` : "All players"}</option>`).join("");
+      }
+      held = hold ? new Map(order.map((k, n) => [k, n])) : null;
+      redraw(draw);
+    },
+  };
 }
 
 // ── Team ratings ─────────────────────────────────────────────────────────────
 // A small sortable heatmap table with a rank column (1 = first row in the current order). Columns are
-// {key, label, fmt, lowerBetter, heat}; each heat column on its own scale. Sorting a column puts its best first.
+// {key, label, fmt, lowerBetter, heat, edit}; each heat column on its own scale. Sorting a column puts its best first.
+// An `edit` column is editable on the local site.
 function rankedTable(table, rows, columns, sortKey, sortable = true) {
   const state = { key: sortKey, asc: false };
+  const redraw = editing(table, (key, value) => {
+    const [team, stat] = key.split("#");
+    window.Edits.change([{ stat, team, value }]);
+  });
+  const cell = (r, c, background) => {
+    const text = c.fmt(r[c.key]), from = r.model && c.key in r.model ? movedFrom(text, c.fmt(r.model[c.key])) : null;
+    if (c.edit && canEdit()) return editCell(`${r.team}#${c.key}`, text, { model: from ?? undefined, background });
+    return `<td${from === null ? "" : ` class="moved" title="Model: ${from}"`}${background ? ` style="background:${background}"` : ""}>${text}</td>`;
+  };
   const textKeys = new Set(columns.filter((c) => !c.fmt).map((c) => c.key));
   function draw() {
     const col = columns.find((c) => c.key === state.key);
@@ -399,7 +529,7 @@ function rankedTable(table, rows, columns, sortKey, sortable = true) {
       "</tr></thead><tbody>";
     sorted.forEach((r, n) => {
       html += `<tr><td class="rank">${n + 1}</td>` + columns.map((c) => !c.fmt ? `<td class="left">${esc(r[c.key])}</td>`
-        : `<td${c.heat ? ` style="background:${Heatmap.colour(r[c.key], scales[c.key])}"` : ""}>${c.fmt(r[c.key])}</td>`).join("") + "</tr>";
+        : cell(r, c, c.heat ? Heatmap.colour(r[c.key], scales[c.key]) : "")).join("") + "</tr>";
     });
     table.innerHTML = html + "</tbody>";
   }
@@ -411,20 +541,22 @@ function rankedTable(table, rows, columns, sortKey, sortable = true) {
     draw();
   });
   draw();
+  return { update(fresh) { rows = fresh; redraw(draw); } };
 }
 
 function teamsPage(data) {
   const f2 = (v) => (Math.abs(v) < 0.005 ? 0 : v).toFixed(2), f1 = (v) => v.toFixed(1);
-  rankedTable(document.getElementById("t-ratings"), data.ratings, [
+  const ratings = rankedTable(document.getElementById("t-ratings"), data.ratings, [
     { key: "name", label: "Team" },
-    { key: "attack", label: "Attack", fmt: f2, heat: true },
-    { key: "defense", label: "Defense", fmt: f2, heat: true, lowerBetter: true },
+    { key: "attack", label: "Attack", fmt: f2, heat: true, edit: true },
+    { key: "defense", label: "Defense", fmt: f2, heat: true, lowerBetter: true, edit: true },
     { key: "overall", label: "Overall", fmt: f2, heat: true },
   ], "overall");
-  rankedTable(document.getElementById("t-table"), data.table, [
+  const table = rankedTable(document.getElementById("t-table"), data.table, [
     { key: "name", label: "Team" },
     { key: "Predicted_Points", label: "Predicted points", fmt: f1, heat: true },
   ], "Predicted_Points", false);
+  return { update(fresh) { ratings.update(fresh.ratings); table.update(fresh.table); } };
 }
 
 // ── Fixtures (fixture ticker) ────────────────────────────────────────────────
@@ -492,6 +624,7 @@ function fixturesPage(data, deadlines) {
     table.innerHTML = html + "</tbody>";
   }
   draw();
+  return { update(fresh) { data = fresh; draw(); } };
 }
 
 // ── Start ────────────────────────────────────────────────────────────────────
@@ -502,10 +635,26 @@ const loadError = (ids, what) => (err) => {
       `<p class="note">Could not load the ${what} (${esc(err.message)}). Run <code>python run_site_export.py</code>.</p>`;
   }
 };
-Promise.all([fetchJson("data/projections.json"), deadlinesLoaded])
-  .then(([data, deadlines]) => { showUpdated(data.meta, deadlines); projectionsPage(data, deadlines); })
-  .catch(loadError(["view-projections"], "projections"));
-fetchJson("data/ratings.json").then(ratingsPage).catch(loadError(["view-ratings"], "player ratings"));
+const pagesLoaded = [Promise.all([fetchJson("data/projections.json"), deadlinesLoaded])
+  .then(([data, deadlines]) => { showUpdated(data.meta, deadlines); return [["projections", projectionsPage(data, deadlines)]]; })
+  .catch(loadError(["view-projections"], "projections")),
+fetchJson("data/ratings.json").then((data) => [["ratings", ratingsPage(data)]]).catch(loadError(["view-ratings"], "player ratings")),
 Promise.all([fetchJson("data/teams.json"), deadlinesLoaded])
-  .then(([data, deadlines]) => { teamsPage(data); fixturesPage(data, deadlines); })
-  .catch(loadError(["view-teams", "view-fixtures"], "team data"));
+  .then(([data, deadlines]) => [["teams", teamsPage(data)], ["teams", fixturesPage(data, deadlines)]])
+  .catch(loadError(["view-teams", "view-fixtures"], "team data"))];
+
+// The local site's edits (edits.js, loaded after this file): draw every page again with the recalculated figures.
+window.addEventListener("DOMContentLoaded", async () => {
+  if (!window.Edits) return;
+  const pages = (await Promise.all(pagesLoaded)).filter(Boolean).flat();
+  let latest = 0;
+  window.Edits.onChange(async (hold) => {
+    const turn = latest += 1;
+    const names = [...new Set(pages.map(([name]) => name))];
+    const fresh = Object.fromEntries(await Promise.all(names.map(async (name) => [name, await fetchJson(`data/${name}.json`)])));
+    if (turn === latest) for (const [name, page] of pages) page.update(fresh[name], hold);
+    if (window.Planner) await window.Planner.refresh();
+    if (window.SolverLink) window.SolverLink.edited();
+  });
+  window.Edits.start();
+});

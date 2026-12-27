@@ -24,6 +24,8 @@ Run locally (after every individual facet script has been run):
     python -m fpl_model.assemble.build_predicted_points
 """
 
+from typing import NamedTuple
+
 import numpy as np
 import pandas as pd
 from scipy.stats import poisson
@@ -59,6 +61,10 @@ from fpl_model.team_ratings.get_next_round import unplayed_before  # noqa: E402
 PTS_PER_GOAL = {"G": 10, "D": 6, "M": 5, "F": 4}
 CS_PTS = {"G": 4, "D": 4, "M": 1, "F": 0}
 GK_POSITIONS = {"G", "GK"}
+COMPONENT_COLS = [
+    "AppPts", "GoalPts", "AssistPts", "DefconPts", "CSPts", "GoalsConcededPts",
+    "SavesPts", "PenPts", "BonusPts", "CardPts", "TotalPts",
+]
 
 
 
@@ -99,14 +105,51 @@ def expected_goalkeeper_goals_conceded_points(expected_goals, expected_minutes):
     )
 
 
-def main():
-    sim_features = pd.read_csv(SIM_FEATURES_FILE, encoding="utf-8-sig")
-    penalties = pd.read_csv(PENALTY_FILE, encoding="utf-8-sig")
-    bonus = pd.read_csv(BONUS_FILE, encoding="utf-8-sig")
-    players_current = pd.read_csv(PLAYERS_CURRENT_FILE, encoding="utf-8-sig")
-    gk_saves_per_90 = goalkeeper_event_rates(players_current)
-    print(f"Goalkeeper history rate: {gk_saves_per_90:.3f} saves/90")
+class CardInputs(NamedTuple):
+    rates: pd.DataFrame          # card_points.current_rates, one row per forecast row
+    club_match: np.ndarray       # the club's match number of each forecast row
+    cameo_minutes: float | None
 
+
+def card_inputs(sim_features, players_current):
+    """The card rates and club match numbers behind each forecast row; neither depends on minutes or ratings."""
+    rates = current_rates(players_current)
+    club_played = rates.attrs["club_played"]
+    names = players_current.drop_duplicates(["Web_Name", "Team"])[["Web_Name", "Team", "Player"]].rename(columns={"Player": "_full"})
+    carded = sim_features[["Web_Name", "Team"]].merge(names, on=["Web_Name", "Team"], how="left").merge(
+        rates.drop_duplicates("Player"), left_on="_full", right_on="Player", how="left")
+    assert len(carded) == len(sim_features), "card join fanned out"
+    unmatched = int(carded["Yellows_90"].isna().sum())
+    if unmatched:
+        print(f"WARNING: {unmatched} forecast rows have no card rate; they get none")
+    missing_clubs = sorted(set(sim_features["Team"]) - set(club_played))
+    if missing_clubs and club_played:
+        print(f"WARNING: no league matches this season found for {missing_clubs}; club match counts from 1")
+    # Club match number of each fixture: matches played + matches still to come from before the window (a gameweek
+    # whose deadline passed before its last match, §290) + its place among the club's forecast fixtures.
+    pending = unplayed_before(paths.CURRENT, current_season(), int(sim_features["Round"].min()))
+    if pending:
+        print(f"Card bans: club match counts include matches still to play before the window: {pending}")
+    # A fixture counts at its likelihood, so a possible match moves the later ones' numbers by that much (§318).
+    fixtures = (sim_features[["Team", "GW", "Round", "MatchID", "Likelihood"]].drop_duplicates()
+                .sort_values(["Team", "Round", "GW", "Likelihood", "MatchID"], ascending=[True, True, True, False, True]))
+    fixtures["_club_match"] = (fixtures.groupby("Team")["Likelihood"].cumsum() + fixtures["Team"].map(club_played).fillna(0)
+                               + fixtures["Team"].map(pending).fillna(0))
+    club_match = sim_features[["Team", "GW", "Round", "MatchID"]].merge(
+        fixtures, on=["Team", "GW", "Round", "MatchID"], how="left")["_club_match"]
+    return CardInputs(carded, club_match.values, rates.attrs.get("cameo_minutes"))
+
+
+def score_fixtures(sim_features, gk_saves_per_90, save_reference, cards):
+    """Return sim_features with Defcon_Prob and each points component of every player and fixture, as if played.
+
+    Args:
+        sim_features: simulation_features.csv with PenPts and Expected_Bonus.
+        gk_saves_per_90: goalkeeper_event_rates().
+        save_reference: save_fixture_reference().
+        cards: card_inputs() of the same rows.
+    """
+    sim_features = sim_features.copy()
     # Defcon point-estimate probability, re-scaled to the CURRENT expected
     # minutes. This used to join predictions_defensive.csv's "Probability"
     # column, which predict.py had already scaled internally -- but predict.py
@@ -121,16 +164,6 @@ def main():
         sim_features["xMins"],
         sim_features["Threshold"],
     )
-
-    fixture_key = ["Player", "GW", "MatchID"]
-    sim_features = sim_features.merge(penalties[fixture_key + ["PenPts", "PenGoals"]], on=fixture_key, how="left",
-                                      validate="many_to_one")
-    for pen_col in ("PenPts", "PenGoals"):
-        sim_features[pen_col] = sim_features[pen_col].fillna(0)
-
-    sim_features = sim_features.merge(
-        bonus[fixture_key + ["Expected_Bonus"]], on=fixture_key, how="left", validate="many_to_one")
-    sim_features["Expected_Bonus"] = sim_features["Expected_Bonus"].fillna(0)
 
     pts_per_goal = sim_features["Pos"].map(PTS_PER_GOAL)
     cs_pts_rate = sim_features["Pos"].map(CS_PTS)
@@ -164,45 +197,20 @@ def main():
     app_pts = sim_features["AppPts"].fillna(0.0)
 
     # Fixture save rate (CHANGELOG §162, fpl_model/keeper_saves.py)
-    history = pd.read_csv(TEAM_RATINGS_HISTORY_FILE, encoding="utf-8-sig", low_memory=False)
     save_rates = gk_saves_per_90 * save_fixture_multiplier(
-        sim_features["Expected_Goals_Conceded"], save_fixture_reference(history)
+        sim_features["Expected_Goals_Conceded"], save_reference
     )
     gk_save_pts = expected_goalkeeper_save_points(
         save_rates, sim_features["xMins"]
     ) * is_gk
 
     # Yellow and red cards (CHANGELOG §175, fpl_model/card_points.py)
-    rates = current_rates(players_current)
-    club_played = rates.attrs["club_played"]
-    names = players_current.drop_duplicates(["Web_Name", "Team"])[["Web_Name", "Team", "Player"]].rename(columns={"Player": "_full"})
-    carded = sim_features[["Web_Name", "Team"]].merge(names, on=["Web_Name", "Team"], how="left").merge(
-        rates.drop_duplicates("Player"), left_on="_full", right_on="Player", how="left")
-    assert len(carded) == len(sim_features), "card join fanned out"
-    unmatched = int(carded["Yellows_90"].isna().sum())
-    if unmatched:
-        print(f"WARNING: {unmatched} forecast rows have no card rate; they get none")
-    missing_clubs = sorted(set(sim_features["Team"]) - set(club_played))
-    if missing_clubs and club_played:
-        print(f"WARNING: no league matches this season found for {missing_clubs}; club match counts from 1")
-    # Club match number of each fixture: matches played + matches still to come from before the window (a gameweek
-    # whose deadline passed before its last match, §290) + its place among the club's forecast fixtures.
-    pending = unplayed_before(paths.CURRENT, current_season(), int(sim_features["Round"].min()))
-    if pending:
-        print(f"Card bans: club match counts include matches still to play before the window: {pending}")
-    # A fixture counts at its likelihood, so a possible match moves the later ones' numbers by that much (§318).
-    fixtures = (sim_features[["Team", "GW", "Round", "MatchID", "Likelihood"]].drop_duplicates()
-                .sort_values(["Team", "Round", "GW", "Likelihood", "MatchID"], ascending=[True, True, True, False, True]))
-    fixtures["_club_match"] = (fixtures.groupby("Team")["Likelihood"].cumsum() + fixtures["Team"].map(club_played).fillna(0)
-                               + fixtures["Team"].map(pending).fillna(0))
-    club_match = sim_features[["Team", "GW", "Round", "MatchID"]].merge(
-        fixtures, on=["Team", "GW", "Round", "MatchID"], how="left")["_club_match"]
     share = None
-    if "cameo_minutes" in rates.attrs and ROLE_MIX == "forecast":
+    if cards.cameo_minutes is not None and ROLE_MIX == "forecast":
         raw = sim_features["xMins_Raw"] if "xMins_Raw" in sim_features else sim_features["xMins"]
-        share = forecast_cameo_share(sim_features["P1"], sim_features["P60"], raw, rates.attrs["cameo_minutes"])
-    yellows_90 = fixture_yellows_90(carded, club_match.values, share)
-    card_pts = expected_card_points(np.nan_to_num(yellows_90), carded["Reds_90"].fillna(0).values,
+        share = forecast_cameo_share(sim_features["P1"], sim_features["P60"], raw, cards.cameo_minutes)
+    yellows_90 = fixture_yellows_90(cards.rates, cards.club_match, share)
+    card_pts = expected_card_points(np.nan_to_num(yellows_90), cards.rates["Reds_90"].fillna(0).values,
                                     sim_features["xMins"].values)
     sim_features["CardPts"] = np.round(card_pts, 3)
 
@@ -219,16 +227,57 @@ def main():
         app_pts + goal_pts + assist_pts + defcon_pts + cs_pts + gc_pts + gk_save_pts +
         sim_features["PenPts"] + sim_features["Expected_Bonus"] + card_pts
     ).round(2)
+    return sim_features
 
-    component_cols = [
-        "AppPts", "GoalPts", "AssistPts", "DefconPts", "CSPts", "GoalsConcededPts",
-        "SavesPts", "PenPts", "BonusPts", "CardPts", "TotalPts",
-    ]
+
+def component_table(sim_features, players_current):
+    """predicted_components.csv's rows from score_fixtures()'s."""
+    # Expected events per fixture, at the minutes production uses (xMins, rescaled to the recorded clock).
+    team_short_map = dict(zip(players_current["Team"], players_current["Team_Short"]))
+    is_gk = sim_features["Pos"].isin(GK_POSITIONS)
+    components = sim_features.assign(
+        Team=sim_features["Team"].map(team_short_map),
+        NP_Goals=(sim_features["NPG90_scaled"] * sim_features["xMins"] / 90),
+        Goals=(sim_features["NPG90_scaled"] * sim_features["xMins"] / 90 + sim_features["PenGoals"]),
+        Assists=(sim_features["Ast90_scaled"] * sim_features["xMins"] / 90),
+        Defcon_Prob=sim_features["Defcon_Prob"].where(~is_gk, 0.0),
+        CS_Prob=sim_features["CS_Prob_Team"] * sim_features["P60"],
+    )
+    return components[
+        ["Web_Name", "Pos", "Team", "Price", "GW", "Round", "MatchID", "Likelihood", "Opponent", "Venue", "xMins",
+         "xMins_Raw", "P1", "P60",
+         "NP_Goals", "PenGoals", "Goals", "Assists", "Defcon_Prob", "CS_Prob", "CS_Prob_Team", "Expected_Goals_Conceded",
+         *COMPONENT_COLS]
+    ].rename(columns={"Web_Name": "Player"}).sort_values(["Round", "TotalPts"], ascending=[True, False])
+
+
+def main():
+    sim_features = pd.read_csv(SIM_FEATURES_FILE, encoding="utf-8-sig")
+    penalties = pd.read_csv(PENALTY_FILE, encoding="utf-8-sig")
+    bonus = pd.read_csv(BONUS_FILE, encoding="utf-8-sig")
+    players_current = pd.read_csv(PLAYERS_CURRENT_FILE, encoding="utf-8-sig")
+    gk_saves_per_90 = goalkeeper_event_rates(players_current)
+    print(f"Goalkeeper history rate: {gk_saves_per_90:.3f} saves/90")
+
+    fixture_key = ["Player", "GW", "MatchID"]
+    sim_features = sim_features.merge(penalties[fixture_key + ["PenPts", "PenGoals"]], on=fixture_key, how="left",
+                                      validate="many_to_one")
+    for pen_col in ("PenPts", "PenGoals"):
+        sim_features[pen_col] = sim_features[pen_col].fillna(0)
+
+    sim_features = sim_features.merge(
+        bonus[fixture_key + ["Expected_Bonus"]], on=fixture_key, how="left", validate="many_to_one")
+    sim_features["Expected_Bonus"] = sim_features["Expected_Bonus"].fillna(0)
+
+    history = pd.read_csv(TEAM_RATINGS_HISTORY_FILE, encoding="utf-8-sig", low_memory=False)
+    sim_features = score_fixtures(sim_features, gk_saves_per_90, save_fixture_reference(history),
+                                  card_inputs(sim_features, players_current))
+
     # A gameweek is the likelihood-weighted sum of its fixtures.
     weighted = sim_features[["Web_Name", "Pos", "Team", "Price", "GW"]].join(
-        sim_features[component_cols].mul(sim_features["Likelihood"], axis=0))
+        sim_features[COMPONENT_COLS].mul(sim_features["Likelihood"], axis=0))
     out = weighted.pivot_table(
-        index=["Web_Name", "Pos", "Team", "Price"], columns="GW", values=component_cols,
+        index=["Web_Name", "Pos", "Team", "Price"], columns="GW", values=COMPONENT_COLS,
         aggfunc=lambda values: values.sum(min_count=1)
     )
     out = out.round({col: (2 if col[0] == "TotalPts" else 3) for col in out.columns})
@@ -260,22 +309,7 @@ def main():
     out = out[["Player", "Pos", "Team", "Price"] + round_cols + ["Total"]]
     out = out.iloc[sort_idx].reset_index(drop=True)
 
-    # Expected events per fixture, at the minutes production uses (xMins, rescaled to the recorded clock).
-    team_short_map = dict(zip(players_current["Team"], players_current["Team_Short"]))
-    components = sim_features.assign(
-        Team=sim_features["Team"].map(team_short_map),
-        NP_Goals=(sim_features["NPG90_scaled"] * sim_features["xMins"] / 90),
-        Goals=(sim_features["NPG90_scaled"] * sim_features["xMins"] / 90 + sim_features["PenGoals"]),
-        Assists=(sim_features["Ast90_scaled"] * sim_features["xMins"] / 90),
-        Defcon_Prob=sim_features["Defcon_Prob"].where(~is_gk, 0.0),
-        CS_Prob=sim_features["CS_Prob_Team"] * sim_features["P60"],
-    )
-    component_out = components[
-        ["Web_Name", "Pos", "Team", "Price", "GW", "Round", "MatchID", "Likelihood", "Opponent", "Venue", "xMins",
-         "xMins_Raw", "P1", "P60",
-         "NP_Goals", "PenGoals", "Goals", "Assists", "Defcon_Prob", "CS_Prob", "CS_Prob_Team", "Expected_Goals_Conceded",
-         *component_cols]
-    ].rename(columns={"Web_Name": "Player"}).sort_values(["Round", "TotalPts"], ascending=[True, False])
+    component_out = component_table(sim_features, players_current)
     to_csv_atomic(component_out.round(4), COMPONENTS_FILE, index=False, encoding="utf-8-sig")
     print(f"Wrote {len(component_out)} player-fixture rows to {COMPONENTS_FILE.name}")
 

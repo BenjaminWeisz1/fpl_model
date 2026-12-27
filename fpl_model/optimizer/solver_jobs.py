@@ -49,6 +49,14 @@ def mode_info():
 
 
 _cache = {"at": 0, "value": None}
+_projections = None  # a folder laid out like data/current to plan with instead (the local site's edits)
+
+
+def use_projections(folder):
+    """Plan with the projections in `folder` (None: data/current's own) from now on; a running solve keeps its copy."""
+    global _projections
+    _projections = folder
+    _cache["value"] = None
 
 
 def page_state():
@@ -58,7 +66,7 @@ def page_state():
     try:
         fpl = run_optimizer.fetch(f"{run_optimizer.BASE_URL}/bootstrap-static/")
         gws = run_optimizer.plan_weeks(fpl)
-        projection = run_optimizer.build_projection(fpl, gws)
+        projection = run_optimizer.build_projection(fpl, gws, _projections)
         projected_from = run_optimizer.forecast_start()
     except (AssertionError, ValueError, OSError, KeyError) as error:
         return {"error": str(error) or type(error).__name__}
@@ -104,7 +112,7 @@ def load_team(request, allow_file=True):
         if chip not in chips_now:
             raise team_source.TeamError(f"The {chip_rules.LABELS[chip]} isn't available in GW{gws[0]}.")
         chip_weeks = {c: [gws[0]] if c == chip else [w for w in weeks if w != gws[0]] for c, weeks in chip_weeks.items()}
-    projection = run_optimizer.build_projection(fpl, gws)
+    projection = run_optimizer.build_projection(fpl, gws, _projections)
     try:
         run_optimizer.check_team(team, fpl, projection)
     except AssertionError as error:
@@ -233,7 +241,7 @@ class Job:
                 if not self._replaying:
                     break
             time.sleep(0.1)
-        folders = sorted((f for f in (FOLDER / "partial").glob("*") if f.name.isdigit()), key=lambda f: int(f.name))
+        folders = sorted((f for f in (FOLDER / "partial").glob("*") if f.name.isdigit() and (f / "solver_summary.json").exists()), key=lambda f: int(f.name))
         if not folders:
             return 0
         folder = folders[-1]
@@ -278,20 +286,38 @@ class Job:
                           "progress": "Getting FPL's data and your squad ready", "lines": [], "partial": 0}
             self.partial_html = None
             self._pending = None
+        try:
+            source = self._prepare(team, constraints)
+        except OSError as error:  # e.g. a file open in Excel; the job must not stay "running" with nothing behind it
+            message = f"The solve couldn't start: {error}"
+            self._set(status="failed", finished=time.time(), message=message)
+            return message
+        threading.Thread(target=self._run, args=(mode, horizon, infeasible_message(constraints), source), daemon=True).start()
+        return None
+
+    def _prepare(self, team, constraints):
+        """Clear the last run's files and write this one's; returns run_optimizer's arguments for edited projections."""
         FOLDER.mkdir(parents=True, exist_ok=True)
         for pattern in RUN_FILES:
             for path in FOLDER.glob(pattern):
                 path.unlink()
         shutil.rmtree(FOLDER / "partial", ignore_errors=True)
+        shutil.rmtree(FOLDER / "projections", ignore_errors=True)
+        source = []
+        if _projections:  # a copy, so an edit made during the solve can't change what its plan is checked against
+            # Windows can leave the old folder behind, emptied, while another program (OneDrive) has it open.
+            shutil.copytree(_projections, FOLDER / "projections", dirs_exist_ok=True)
+            source = ["--data", str(FOLDER / "projections")]
         TEAM_FILE.write_text(json.dumps(team, indent=1), encoding="utf-8")
         CONSTRAINTS_FILE.write_text(json.dumps(constraints), encoding="utf-8")
-        threading.Thread(target=self._run, args=(mode, horizon, infeasible_message(constraints)), daemon=True).start()
-        return None
+        return source
 
     def _step(self, args, deadline):
         command = [sys.executable, "-W", "ignore", "-u", "-X", "utf8", *args]
         self.process = subprocess.Popen(command, cwd=_ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                         text=True, encoding="utf-8", errors="replace")
+        if self.state.get("stopped"):  # cancelled before this process existed
+            self._kill(self.state["stopped"])
         timer = threading.Timer(max(1.0, deadline - time.time()), self._kill, args=("time limit",))
         timer.start()
         try:
@@ -301,11 +327,11 @@ class Job:
         finally:
             timer.cancel()
 
-    def _run(self, mode, horizon, infeasible=INFEASIBLE_MESSAGE):
+    def _run(self, mode, horizon, infeasible=INFEASIBLE_MESSAGE, source=()):
         deadline = time.time() + solve_modes.time_limit(mode)
         try:
             code = self._step(["-m", "fpl_model.optimizer.run_optimizer", "--team", str(TEAM_FILE), "--horizon", str(horizon),
-                               "--mode", mode, "--constraints", str(CONSTRAINTS_FILE), "--out", str(FOLDER), "--partial"], deadline)
+                               "--mode", mode, "--constraints", str(CONSTRAINTS_FILE), "--out", str(FOLDER), "--partial", *source], deadline)
             if self.state.get("stopped"):
                 return self._stopped()
             if code == run_optimizer.INFEASIBLE_EXIT:
@@ -338,8 +364,10 @@ class Job:
             subprocess.run(["taskkill", "/PID", str(process.pid), "/T", "/F"], capture_output=True, check=False)
 
     def cancel(self):
-        if self.state.get("status") != "running":
-            return "No solve is running."
+        with self.lock:
+            if self.state["status"] != "running":
+                return "No solve is running."
+            self.state.update(stopped="cancelled", progress="Stopping")  # _step sees it if no process is up yet
         self._kill("cancelled")
         return None
 

@@ -18,6 +18,8 @@ is 37.5 per gameweek (375). Later changes, newest last:
   planned move; in the starting XI on a Free Hit). `alternatives.py` holds the rule and `replay_plans.py` checks it.
 - **This week's changes (§324):** a squad loaded by team ID can carry transfers already made, a chip already played and the
   bank (`team_source.apply_changes`), which FPL hides until the deadline. Free transfers are worked out, never entered.
+- **Other projections (§330):** `run_optimizer --data DIR` plans on another folder's projections (the local site's edited figures);
+  `replay_plans.py` checks against the folder named in `solver_summary.json`.
 - **Price option (§319):** see "Prices are fixed" below.
 
 The text below is the original GW9 brief.

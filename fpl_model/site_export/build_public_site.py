@@ -27,6 +27,8 @@ from fpl_model.site_export import deadlines
 OUT = paths.DATA / "site_public"
 ASSETS = ["style.css", "heatmap.js", "app.js"]
 SOLVER_ASSETS = ["lineup.js", "transfers.js", "chips.js", "kits.js", "planner.js", "solver.js"]
+# The local site's editable figures need its server, so their script never goes up; the pages then have none.
+EDITS_SCRIPT = re.compile(r'[ \t]*<script src="edits\.js"></script>\n')
 SOLVER_API_FILE = paths.CLOUD / "solver_api.json"
 
 # (label, pattern) pairs; each must match exactly once in index.html.
@@ -54,6 +56,14 @@ def strip_solver(html):
         html, n = pattern.subn("", html)
         if n != 1:
             raise SystemExit(f"index.html: expected one Solver {label}, found {n}; update SOLVER_PARTS")
+    return html
+
+
+def strip_edits(html):
+    """Return index.html without the local site's editing script."""
+    html, n = EDITS_SCRIPT.subn("", html)
+    if n != 1:
+        raise SystemExit(f"index.html: expected one edits.js script tag, found {n}")
     return html
 
 
@@ -98,6 +108,7 @@ def main(argv=None):
         if old.is_file() and old.relative_to(OUT).as_posix() not in keep:
             old.unlink()
     html = (src / "index.html").read_text(encoding="utf-8")
+    html = strip_edits(html)
     html = add_solver_api(html, api) if api else strip_solver(html)
     (OUT / "index.html").write_text(html, encoding="utf-8", newline="\n")
     for name in assets:
