@@ -3,7 +3,7 @@
 // a team here goes through window.SolverLink, so both pages always hold the same squad.
 // A plan keeps the solver's own line-up, bench, captain and vice; otherwise lineup.js picks them. In each view the user
 // can change any week: transfers, which carry into the later weeks (transfers.js works out the squad, bank and free
-// transfers), and substitutions and armbands, which are for that week only.
+// transfers), chips (chips.js says which weeks each can go in), and substitutions and armbands, for that week only.
 "use strict";
 
 window.Planner = (function () {
@@ -11,7 +11,6 @@ window.Planner = (function () {
   const PLANS_KEY = "planner.plans", TEAM_KEY = "solver.id";  // solver.js saves the team ID
   const POSITION = { G: "goalkeeper", D: "defender", M: "midfielder", F: "forward" };
   const SLOT = { G: "GK", D: "DEF", M: "MID", F: "FWD" };
-  const CHIP = { wc: "Wildcard", fh: "Free Hit", bb: "Bench Boost", tc: "Triple Captain" };
   const LINES = `<svg class="pl-lines" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">` +
     `<path d="M3 100V2H97V100M27 2V21H73V2M39 2V9H61V2M43 21Q50 26 57 21M3 97H97"/></svg>`;
 
@@ -19,10 +18,12 @@ window.Planner = (function () {
 
   let data = null;     // {rounds, made, byId, byName, fixtures, deadlines, scale}
   let team = null;     // /api/solver/team result
-  let plans = [];      // {plan, team, changes}, in the order they were made
+  let plans = [];      // {plan, team, changes, chips, played}, in the order they were made; chips and played as in chipsOf
   let teamChanges = {};  // the user's changes to "My team"; each plan has its own. By gameweek, any of: {lineup, bench,
                          // captain, vice}, the armbands only if chosen by hand; {moves}, that week's transfers in place
-                         // of the plan's, or in a Free Hit week {target, open} (transfers.js)
+                         // of the plan's, or in a Free Hit week {target, open} (transfers.js); {chip}, null for none.
+                         // A Free Hit squad stays when the chip is
+                         // taken off, for when the user switches it back
   let players = new Map();  // every player who can be bought: id -> {id, name, team, pos, now}
   let swapping = null; // the player being substituted
   let view = "team";   // "team", or a plan's number from 0
@@ -68,8 +69,10 @@ window.Planner = (function () {
   function planStart({ plan }) {
     const own = new Map(Object.entries(plan.players).map(([id, p]) => [Number(id), { id: Number(id), ...p }]));
     const pos = (id) => own.get(id).pos;
-    const weeks = plan.weeks.map((w) => ({
-      gw: w.gw, chip: w.chip, lineup: w.lineup, bench: w.bench, captain: w.captain, vice: w.vice, xp: w.xp,
+    // On a Bench Boost the solver puts all fifteen in the line-up; the page still shows an eleven and a bench.
+    const placed = (w, i) => (w.bench.length ? w : Lineup.best(w.lineup.map((id) => own.get(id)), (id) => own.get(id).points[i], w.chip));
+    const weeks = plan.weeks.map((w, i) => ({
+      gw: w.gw, chip: w.chip, lineup: placed(w, i).lineup, bench: placed(w, i).bench, captain: w.captain, vice: w.vice, xp: w.xp,
       ...(w.chip === "fh" ? { target: w.playing } : { moves: Transfers.pairs(w.out, w.in, pos) }),
     }));
     return { weeks, own, held: new Map(plan.opening.squad.map((id) => [id, Transfers.tenths(own.get(id).sell)])),
@@ -84,28 +87,33 @@ window.Planner = (function () {
     const before = Transfers.run(start, start.weeks, info);
     const planned = start.weeks.map((w) => {
       const mine = changes[w.gw] || {};
-      return { chip: w.chip, ...(mine.target ? { target: mine.target, open: mine.open } : mine.moves ? { moves: mine.moves } : { moves: w.moves, target: w.target }) };
+      const chip = mine.chip === undefined ? w.chip : mine.chip, moves = mine.moves || w.moves || [];
+      if (chip !== "fh") return { chip, moves };
+      return { chip, ...(mine.target ? { target: mine.target, open: mine.open } : w.target ? { target: w.target } : { moves }) };
     });
     return Transfers.run(start, planned, info).map((result, i) => {
-      const first = start.weeks[i], j = data.rounds.indexOf(first.gw), mine = changes[first.gw] || {};
+      const first = start.weeks[i], j = data.rounds.indexOf(first.gw), mine = changes[first.gw] || {}, { chip } = planned[i];
       const points = (id) => {
         const p = info(id);
         return p.points ? p.points[i] : (projection(p) || { points: [] }).points[j] || 0;
       };
       const same = result.squad.length === first.lineup.length + first.bench.length &&
         [...first.lineup, ...first.bench].every((id) => result.squad.includes(id));
-      const auto = same ? first : Lineup.best(result.squad.map(info), points, first.chip);
+      const auto = same ? first : Lineup.best(result.squad.map(info), points, chip);
       const picked = mine.lineup ? Lineup.fit(mine, result.squad, pos) : auto;
       // A player taken out scores nothing, and an armband he held passes on, until he is replaced.
-      const counts = picked.lineup.filter((id) => !result.open.includes(id));
-      const bands = Lineup.armbands(counts, mine.captain || auto.captain, mine.vice || auto.vice, points);
-      const score = counts.reduce((sum, id) => sum + points(id), 0) + points(bands.captain) * (first.chip === "tc" ? 2 : 1);
-      const touched = changes[first.gw] || !same || result.open.length || result.hits !== before[i].hits;
+      const here = (id) => !result.open.includes(id), starts = picked.lineup.filter(here);
+      const counts = chip === "bb" ? [...starts, ...picked.bench.filter(here)] : starts;
+      const bands = Lineup.armbands(starts, mine.captain || auto.captain, mine.vice || auto.vice, points);
+      const score = counts.reduce((sum, id) => sum + points(id), 0) + points(bands.captain) * (chip === "tc" ? 2 : 1);
+      const edited = Object.keys(mine).some((key) => chip === "fh" || !["target", "open"].includes(key));
+      const touched = edited || !same || result.open.length || result.hits !== before[i].hits;
       return {
-        gw: first.gw, chip: first.chip, ...result, bank: result.bank / 10, lineup: picked.lineup, bench: picked.bench, ...bands, auto,
+        gw: first.gw, chip, edited, ...result, bank: result.bank / 10, lineup: picked.lineup, bench: picked.bench, ...bands, auto,
         xp: touched ? score - Transfers.HIT * result.hits : first.xp, chosen: touched ? first.xp : undefined,
         player: (id) => ({ ...info(id), points: points(id) }),
-        planned: { moves: first.moves, target: first.target },
+        planned: { moves: first.moves || [], target: first.target, chip: first.chip || null },
+        given: chip === "fh" && first.chip === "fh",  // a Free Hit squad from the plan, or one already played
       };
     });
   }
@@ -113,6 +121,11 @@ window.Planner = (function () {
   const changesOf = (which) => (which === "team" ? teamChanges : plans[which].changes);
   const weeks = () => weeksOf(view);
   const current = () => weeks().find((w) => w.gw === gameweek);
+  // The chips a view can play: FPL's list, and the gameweek whose chip is already played.
+  function chipsOf(which) {
+    const { chips, played } = which === "team" ? { chips: team.team.chips, played: team.chip } : plans[which];
+    return { owned: chips || [], played: played ? weeksOf(which)[0].gw : null };
+  }
   const total = (which) => weeksOf(which).reduce((sum, w) => sum + w.xp, 0);
 
   // ── Drawing ───────────────────────────────────────────────────────────────
@@ -131,7 +144,7 @@ window.Planner = (function () {
     const minutes = more && more.minutes[j] !== null ? Math.round(more.minutes[j]) : 0;
     const mark = id === week.captain ? (week.chip === "tc" ? "TC" : "C") : id === week.vice ? "V" : "";
     const games_text = games.map((g) => `${g.opp} (${g.venue})${g.p ? ` ${Math.max(1, Math.round(g.p * 100))}%` : ""}`);
-    const arrived = week.chip !== "fh" && week.made.some((m) => m.in === id);
+    const arrived = !week.given && week.made.some((m) => m.in === id);
     const role = { C: "captain", TC: "triple captain", V: "vice-captain" }[mark];
     const spoken = [p.name, `${p.team} ${POSITION[p.pos]}`, role, slot && "on the bench", arrived && "bought this week",
       `${p.points.toFixed(1)} points`, games_text.join(" and ") || "no fixture", `${minutes} expected minutes`].filter(Boolean).join(", ");
@@ -144,8 +157,8 @@ window.Planner = (function () {
       `<span class="pl-box"><span class="pl-name">${esc(p.name)}</span>` +
       `<span class="pl-value" style="background:${Heatmap.colour(p.points, data.scale)}"><b>${games.length ? p.points.toFixed(1) : "–"}</b>` +
       (games_text.length ? games_text : ["No fixture"]).map((g) => `<span>${g}</span>`).join("") + `</span></span></button>` +
-      (week.bench.length ? `<button type="button" class="pl-swap${slot ? " low" : ""}" data-swap="${id}" ${state === " faded" ? "disabled" : ""} ` +
-        `aria-label="${state === " leaving" ? "Cancel substituting" : "Substitute"} ${esc(p.name)}">${SWAP}</button>` : "") + `</div>`;
+      `<button type="button" class="pl-swap${slot ? " low" : ""}" data-swap="${id}" ${state === " faded" ? "disabled" : ""} ` +
+        `aria-label="${state === " leaving" ? "Cancel substituting" : "Substitute"} ${esc(p.name)}">${SWAP}</button></div>`;
   }
 
   // While a player to buy is chosen: who can leave for him. Going over budget is allowed, but not highlighted.
@@ -168,7 +181,7 @@ window.Planner = (function () {
     const undo = (out) => `<button type="button" class="pl-undo" data-undo="${out}" aria-label="Undo: restore ${name(out)}" title="Restore ${name(out)}">×</button>`;
     const open = week.open.map((out) => `<span class="pl-move"><span class="down">${name(out)}</span> → ` +
       `<button type="button" class="link" data-replace="${out}">choose a player</button>${undo(out)}</span>`).join("");
-    if (week.chip === "fh") {
+    if (week.given) {
       return `<span class="label">${view === "team" ? "FPL hides Free Hit squads until the deadline, so this starts from your usual squad."
         : "Free Hit: this squad plays this week only, then yours returns."}</span>${open}`;
     }
@@ -186,6 +199,18 @@ window.Planner = (function () {
       ...week.skipped.map((m) => (m.in === null ? `<b>${name(m.out)}</b> isn't in the team this week.`
         : `<b>${name(m.out)} → ${name(m.in)} can't be made:</b> ${week.squad.includes(m.out) ? `${name(m.in)} is already in the team` : `${name(m.out)} isn't in the team`} this week.`)),
     ];
+  }
+
+  function drawChips(week, shown) {
+    const { owned, played } = chipsOf(view);
+    $("pl-chips").hidden = !owned.length;
+    $("pl-chips").innerHTML = Object.entries(Chips.LABELS).map(([chip, name]) => {
+      const { on, can, from, why } = Chips.status(owned, chip, week.gw, shown, played);
+      const note = why || from.map((gw) => `GW${gw}`).join(", ");
+      const does = can && from.length ? ` title="Move to GW${week.gw}"` : "";
+      return `<button type="button" class="chip${on ? " on" : ""}" data-chip="${chip}" aria-pressed="${on}"${does} ${can ? "" : "disabled"}>` +
+        `${name}${note ? ` <small>${note}</small>` : ""}</button>`;
+    }).join("");
   }
 
   function draw() {
@@ -207,7 +232,7 @@ window.Planner = (function () {
       ...plans.map((p, k) => [k, `Plan ${k + 1} (${total(k).toFixed(1)} pts)`])]
       .map(([key, text]) => `<button type="button" class="chip${key === view ? " on" : ""}" data-view="${key}" aria-pressed="${key === view}">${text}</button>`).join("");
 
-    $("pl-gw").innerHTML = `Gameweek ${week.gw}${week.chip ? ` <span class="s-chip-tag">${CHIP[week.chip]}</span>` : ""}`;
+    $("pl-gw").innerHTML = `Gameweek ${week.gw}${week.chip ? ` <span class="s-chip-tag">${Chips.LABELS[week.chip]}</span>` : ""}`;
     const deadline = data.deadlines[week.gw];
     $("pl-deadline").textContent = deadline ? `Deadline ${new Date(deadline).toLocaleString(undefined,
       { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}` : "";
@@ -215,6 +240,7 @@ window.Planner = (function () {
     $("pl-next").disabled = at === shown.length - 1;
     $("pl-weeks").innerHTML = shown.map((w) => `<button type="button" data-gw="${w.gw}" class="${w === week ? "on" : ""}${problems(w).length ? " bad" : w.made.length ? " moves" : ""}" ` +
       `aria-label="Gameweek ${w.gw}${w.made.length ? ", with transfers" : ""}${problems(w).length ? ", needs attention" : ""}" ${w === week ? 'aria-current="true"' : ""}>${w.gw}</button>`).join("");
+    drawChips(week, shown);
     const free = week.chip === "wc" || week.chip === "fh";
     const change = week.chosen === undefined ? "" : gained(week);
     $("pl-stats").innerHTML = [
@@ -237,21 +263,22 @@ window.Planner = (function () {
     $("pl-pitch").innerHTML = LINES + [..."GDMF"].map((pos) => row(week.lineup.filter((id) => week.player(id).pos === pos)
       .sort((a, b) => points(b) - points(a)).map((id) => card(id, week, "", options)))).join("");
     let place = 0;
-    $("pl-bench").innerHTML = week.bench.length
-      ? row(week.bench.map((id) => { const { pos } = week.player(id); return card(id, week, pos === "G" ? SLOT.G : `${++place}. ${SLOT[pos]}`, options); }))
-      : `<p class="note">Bench Boost: all fifteen players count.</p>`;
+    const boost = week.chip === "bb", extra = week.bench.reduce((sum, id) => sum + (week.open.includes(id) ? 0 : points(id)), 0);
+    $("pl-bench").classList.toggle("boost", boost);
+    $("pl-bench").innerHTML = (boost ? `<div class="pl-boost"><b>${Chips.LABELS.bb}</b><span>+${extra.toFixed(1)} points</span></div>` : "") +
+      row(week.bench.map((id) => { const { pos } = week.player(id); return card(id, week, pos === "G" ? SLOT.G : `${++place}. ${SLOT[pos]}`, options); }));
     $("pl-hint").innerHTML = incoming !== null
       ? `<b>Buy ${esc(players.get(incoming).name)}:</b> choose who leaves. <button type="button" class="link" data-cancel>cancel</button>` : options
       ? (options.length ? `<b>Swap ${esc(week.player(swapping).name)}:</b> choose a highlighted player. ` : `<b>No one can swap with ${esc(week.player(swapping).name)}.</b> `) +
         `<button type="button" class="link" data-cancel>cancel</button>`
-      : `Tap a player to transfer them out, make them captain or see their minutes and price` + (week.bench.length ? `, or the arrows on a shirt to substitute.` : ".");
+      : `Tap a player to transfer them out, make them captain or see their minutes and price, or the arrows on a shirt to substitute.`;
     if (sideList()) drawMarket();
 
-    const changes = changesOf(view), edited = shown.filter((w) => changes[w.gw]);
+    const edited = shown.filter((w) => w.edited);
     $("pl-changes").hidden = !edited.length;
     const gain = shown.reduce((sum, w) => sum + (w.chosen === undefined ? 0 : gained(w)), 0);
     $("pl-sum").innerHTML = `Your changes: <b>${signed(gain)} points</b> over GW${shown[0].gw}–${shown[shown.length - 1].gw}`;
-    $("pl-reset").hidden = !changes[week.gw];
+    $("pl-reset").hidden = !edited.includes(week);
     $("pl-reset-all").hidden = !edited.some((w) => w !== week);
   }
 
@@ -271,18 +298,52 @@ window.Planner = (function () {
     const week = current(), changes = changesOf(view);
     const before = [...week.made, ...week.open.map((out) => ({ out, in: null }))], after = edit(before);
     const now = { ...changes[gameweek] };
-    delete now.moves; delete now.target; delete now.open;
     if (week.chip === "fh") {  // kept as the squad wanted, so it stands whatever changes before it
       const real = week.squad.map((id) => (week.made.find((m) => m.in === id) || { out: id }).out);
       const target = real.map((id) => (after.find((m) => m.out === id && m.in !== null) || { in: id }).in);
-      const open = after.filter((m) => m.in === null).map((m) => m.out), first = week.planned.target || real;
-      if (open.length || target.some((id) => !first.includes(id))) Object.assign(now, { target, open });
+      const open = after.filter((m) => m.in === null).map((m) => m.out);
+      Object.assign(now, { target, open });
+      if (week.planned.target && !open.length && target.every((id) => week.planned.target.includes(id))) { delete now.target; delete now.open; }
+      // Back to the week's own transfers, as before the Free Hit was edited.
+      const text = (moves) => moves.map((m) => `${m.out}>${m.in}`).sort().join();
+      if (!week.planned.target && text(after) === text(now.moves || week.planned.moves)) { delete now.target; delete now.open; }
     } else {
+      delete now.moves;
       const text = (moves) => moves.map((m) => `${m.out}>${m.in}`).sort().join();
       if (text(after) !== text(week.planned.moves)) now.moves = after;
     }
     if (Object.keys(now).length) changes[gameweek] = now;
     else delete changes[gameweek];
+    swapping = null;
+    save();
+    draw();
+  }
+
+  // Sets a week's chip (null: none), keeping it only where it differs from the plan.
+  function setChip(week, chip) {
+    const changes = changesOf(view), now = { ...changes[week.gw], chip };
+    if (chip === week.planned.chip) delete now.chip;
+    if (Object.keys(now).length) changes[week.gw] = now;
+    else delete changes[week.gw];
+  }
+
+  // Plays a chip in the week shown, or takes it off. It leaves any week that rules this one out.
+  function playChip(chip) {
+    const shown = weeks(), week = current(), { owned, played } = chipsOf(view);
+    const { on, can, from } = Chips.status(owned, chip, gameweek, shown, played);
+    if (!can) return;
+    for (const w of shown) if (from.includes(w.gw)) setChip(w, null);
+    setChip(week, on ? null : chip);
+    swapping = leaving = incoming = null;
+    save();
+    draw();
+  }
+
+  // Undoes the week's changes. A chip of the plan's that comes back leaves the week it was moved to.
+  function resetWeek() {
+    const { chip } = current().planned, { owned } = chipsOf(view);
+    delete changesOf(view)[gameweek];
+    if (chip) for (const w of weeks()) if (w.gw !== gameweek && w.chip === chip && Chips.clash(owned, chip, w.gw, gameweek)) setChip(w, null);
     swapping = null;
     save();
     draw();
@@ -431,7 +492,7 @@ window.Planner = (function () {
       const armband = (which, text) => `<button type="button" data-armband="${which}" data-player="${id}" aria-pressed="${week[which] === id}" ` +
         `${week[which] === id ? "disabled" : ""}>${text}</button>`;
       const choices = (week.lineup.includes(id) ? armband("captain", "Captain") + armband("vice", "Vice-captain") : "") +
-        (week.bench.length ? `<button type="button" data-sub="${id}">Substitute</button>` : "") +
+        `<button type="button" data-sub="${id}">Substitute</button>` +
         `<button type="button" data-out="${id}">Transfer out</button>` +
         (bought ? `<button type="button" data-undo="${bought.out}">Undo transfer</button>` : "");
       tip.innerHTML = `<b>${esc(week.player(id).name)}</b> <span>${tip.innerHTML}</span><div class="pl-menu">${choices}</div>`;
@@ -495,7 +556,8 @@ window.Planner = (function () {
     draw();
   }
   function setPlans(made) {
-    plans = made.map(({ plan, team: id }) => plans.find((p) => p.plan === plan) || { plan, team: id, changes: {} });
+    plans = made.map(({ plan, team: id }) => plans.find((p) => p.plan === plan) || { plan, team: id, changes: {},
+      ...(team ? { chips: team.team.chips, played: team.chip } : {}) });
     swapping = null;
     loading.then(save, () => {});
     draw();
@@ -560,7 +622,13 @@ window.Planner = (function () {
       if (e.detail === 0 && !market.open) { focusPlayer(id); hideTip(); }
     } else if (!e.target.closest("#pl-tip") && !substitute(e)) showTip(e);
   });
-  $("pl-reset").addEventListener("click", () => { swapping = null; delete changesOf(view)[gameweek]; save(); draw(); });
+  $("pl-chips").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-chip]");
+    if (!b) return;
+    playChip(b.dataset.chip);
+    if (e.detail === 0) $("pl-chips").querySelector(`[data-chip="${b.dataset.chip}"]`).focus();  // by keyboard
+  });
+  $("pl-reset").addEventListener("click", resetWeek);
   $("pl-reset-all").addEventListener("click", () => {
     swapping = null;
     for (const gw of Object.keys(changesOf(view))) delete changesOf(view)[gw];

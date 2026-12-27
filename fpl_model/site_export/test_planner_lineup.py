@@ -48,10 +48,11 @@ def test_the_eleven_is_the_best_of_every_legal_one():
         assert others == sorted(others, reverse=True)
 
 
-def test_chips_already_played():
+def test_chips_change_the_points_not_the_eleven():
     points = [float(i) for i in range(15)]
     boost, triple = best([points], "bb")[0], best([points], "tc")[0]
-    assert len(boost["lineup"]) == 15 and not boost["bench"] and boost["xp"] == sum(points) + 14
+    usual = best([points])[0]
+    assert (boost["lineup"], boost["bench"]) == (usual["lineup"], usual["bench"]) and boost["xp"] == sum(points) + 14
     assert triple["xp"] == best([points])[0]["xp"] + 14
 
 

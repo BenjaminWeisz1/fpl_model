@@ -5,7 +5,8 @@
 const Lineup = (() => {
   // squad: [{id, pos}]; points(id) is a player's projection that week. chip: "bb", "tc" or nothing.
   // The highest-scoring legal eleven, its best player captain and second best vice, and the bench: the goalkeeper,
-  // then the others by points. Points count the captain twice (three times on a Triple Captain).
+  // then the others by points. Points count the captain twice (three times on a Triple Captain),
+  // and the bench too on a Bench Boost.
   function best(squad, points, chip) {
     const byPoints = (a, b) => points(b) - points(a);
     const at = Object.fromEntries([..."GDMF"].map((pos) => [pos, squad.filter((p) => p.pos === pos).map((p) => p.id).sort(byPoints)]));
@@ -19,11 +20,11 @@ const Lineup = (() => {
         if (!eleven || total(ids) > total(eleven)) eleven = ids;
       }
     }
-    const lineup = chip === "bb" ? [...at.G, ...at.D, ...at.M, ...at.F] : eleven;
+    const lineup = eleven;
     const [captain, vice] = [...lineup].sort(byPoints);
     const rest = squad.map((p) => p.id).filter((id) => !lineup.includes(id));
     const bench = [...rest.filter((id) => at.G.includes(id)), ...rest.filter((id) => !at.G.includes(id)).sort(byPoints)];
-    return { lineup, bench, captain, vice, xp: total(lineup) + points(captain) * (chip === "tc" ? 2 : 1) };
+    return { lineup, bench, captain, vice, xp: total(lineup) + (chip === "bb" ? total(bench) : 0) + points(captain) * (chip === "tc" ? 2 : 1) };
   }
 
   const LIMITS = { G: [1, 1], D: [3, 5], M: [2, 5], F: [1, 3] };  // starters allowed per position

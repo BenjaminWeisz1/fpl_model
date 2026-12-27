@@ -385,6 +385,10 @@ table.heat tr:hover td.name { background: #f0f2f6; }
                    border: 1px solid var(--line); border-radius: 6px; color: var(--text); cursor: pointer; }
 .pl-weeks button.on { background: var(--accent); border-color: var(--accent); color: #fff; }
 .pl-weeks button.moves::after { content: ""; position: absolute; top: 3px; right: 3px; width: 7px; height: 7px; border-radius: 50%; background: #1fa35b; }
+.pl-chips { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; padding: 0 14px 10px; }
+.pl-chips button.chip small { margin-left: 3px; font-size: 12px; opacity: .8; }
+.pl-chips button.chip:disabled:not(.on) { opacity: .5; }
+.pl-chips button.chip:disabled { cursor: default; }
 .pl-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line); background: #fbfbfd; text-align: center; }
 .pl-stats div { padding: 8px 4px; min-height: 77px; }
 .pl-stats div + div { border-left: 1px solid var(--line); }
@@ -427,7 +431,10 @@ table.heat tr:hover td.name { background: #f0f2f6; }
 .pl-value b { display: block; font-size: 17px; line-height: 1.2; font-variant-numeric: tabular-nums; }
 .pl-value span { display: block; font-size: 12px; line-height: 1.25; white-space: nowrap; }
 .pl-bench { padding: 8px; background: #e3e7ec; border: 1px solid var(--line); border-top: none; border-radius: 0 0 8px 8px; }
-.pl-bench .note { margin: 4px; text-align: center; }
+.pl-bench.boost { padding: 0 4px 8px; border: 4px solid #00c767; background: #e6f6ec; }
+.pl-boost { display: flex; align-items: center; justify-content: space-between; margin: 0 -4px 8px; padding: 5px 12px; background: #00c767; color: #06301b;
+            font-size: 15px; font-weight: 600; }
+.pl-boost b { font-size: 14px; text-transform: uppercase; letter-spacing: .05em; }
 .pl-slot { display: block; margin-bottom: 2px; font-size: 12px; font-weight: 700; color: #525b6e; }
 .pl-tip { position: absolute; z-index: 20; padding: 8px 12px; border-radius: 6px; background: #1d2330; color: #fff; font-size: 14px;
           pointer-events: none; box-shadow: 0 4px 16px rgba(0, 0, 0, .25); }
@@ -491,9 +498,13 @@ table.heat tr:hover td.name { background: #f0f2f6; }
   .pl-gw { padding: 8px; }
   .pl-weeks { gap: 3px; padding: 0 6px 8px; }
   .pl-weeks button { font-size: 13px; padding: 7px 0; }
+  .pl-chips { display: grid; grid-template-columns: 1fr 1fr; padding: 0 6px 8px; }
+  .pl-page .pl-chips button.chip { min-height: 38px; padding: 4px 6px; font-size: 14px; }
   .pl-stats span { font-size: 12px; }
   .pl-pitch { gap: 8px; padding: 8px 3px 14px; }
   .pl-bench { padding: 6px 2px; }
+  .pl-bench.boost { padding: 0 0 6px; }
+  .pl-boost { margin: 0 0 6px; }
   .pl-shirt { width: 46px; }
   .pl-swap { left: calc(50% - 36px); }
   .pl-swap svg { width: 21px; height: 21px; }
