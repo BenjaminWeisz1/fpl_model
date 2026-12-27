@@ -1,3 +1,5 @@
+import re
+
 import pytest
 
 from fpl_model import paths
@@ -34,3 +36,12 @@ def test_the_public_copy_has_no_editing():
     html = (paths.SITE / "index.html").read_text(encoding="utf-8")
     assert "edits.js" in html and "edits.js" not in strip_edits(html)
     assert "edits.js" not in ASSETS + SOLVER_ASSETS
+
+
+def test_the_font_is_served_from_the_site():
+    html = (paths.SITE / "index.html").read_text(encoding="utf-8")
+    css = (paths.SITE / "style.css").read_text(encoding="utf-8")
+    used = set(re.findall(r'url\("(fonts/[^"]+)"\)', css)) | set(re.findall(r'href="(fonts/[^"]+)"', html))
+    assert used and used <= set(ASSETS)
+    assert all((paths.SITE / name).exists() for name in ASSETS)
+    assert "googleapis" not in html + css and "gstatic" not in html + css

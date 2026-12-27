@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FPL Model</title>
+  <link rel="preload" href="fonts/inter-latin.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -258,6 +259,7 @@
         <div id="pl-board" hidden>
          <div class="pl-left">
           <div class="pl-views" id="pl-views" role="group" aria-label="Team or plan"></div>
+          <button type="button" class="s-btn" id="pl-find">Find a player</button>
           <div class="pl-bar">
             <div class="pl-gw">
               <button type="button" class="pl-arrow" id="pl-prev" aria-label="Previous gameweek"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button>
@@ -265,20 +267,22 @@
               <button type="button" class="pl-arrow" id="pl-next" aria-label="Next gameweek"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg></button>
             </div>
             <div class="pl-weeks" id="pl-weeks" role="group" aria-label="Gameweek"></div>
-            <div class="pl-chips" id="pl-chips" role="group" aria-label="Chips"></div>
             <div class="pl-stats" id="pl-stats"></div>
-            <div class="pl-moves" id="pl-moves"></div>
-            <div class="pl-problems" id="pl-problems" role="status" hidden></div>
+          </div>
+          <div class="pl-line" id="pl-line">
+            <div class="pl-moves" id="pl-moves" aria-live="polite"></div>
+            <button type="button" class="s-btn" id="pl-reset">Reset week</button>
+            <select id="pl-chips" aria-label="Chip"></select>
+          </div>
+          <div class="pl-problems" id="pl-problems" role="status" hidden></div>
+          <div class="pl-show" id="pl-show" role="group" aria-label="Show on the pitch">
+            <button type="button" data-show="points">Points</button><button type="button" data-show="prices">Prices</button>
           </div>
           <div class="pl-pitch" id="pl-pitch"></div>
           <div class="pl-bench" id="pl-bench"></div>
-          <div class="pl-foot">
-            <p class="note" id="pl-hint" role="status"></p>
-          </div>
           <div class="pl-foot" id="pl-changes" hidden>
             <p id="pl-sum"></p>
             <div class="pl-resets">
-              <button type="button" class="s-btn" id="pl-reset">Reset this week</button>
               <button type="button" class="s-btn" id="pl-reset-all">Reset all weeks</button>
             </div>
           </div>
@@ -289,18 +293,22 @@
       <div class="pl-tip" id="pl-tip" hidden></div>
       <dialog class="pl-market" id="pl-market" aria-labelledby="pl-market-title">
        <div class="pl-market-body" id="pl-market-body">
+        <div class="pl-who" id="pl-who" hidden></div>
         <div class="pl-market-head">
           <h2 id="pl-market-title"></h2>
           <button type="button" class="pl-close" id="pl-market-close" aria-label="Close">×</button>
           <p id="pl-market-money"></p>
+          <input type="search" id="pl-market-find" placeholder="Search player" aria-label="Search player">
           <div class="pl-market-pos" id="pl-market-pos" role="group" aria-label="Position"></div>
-          <input type="search" id="pl-market-find" placeholder="Player or team" aria-label="Find a player or team">
-          <label><input type="checkbox" id="pl-market-afford" checked> Only players I can afford</label>
+          <div class="pl-market-filters">
+            <select id="pl-market-club" aria-label="Club"></select>
+            <select id="pl-market-max" aria-label="Maximum price"></select>
+            <button type="button" class="link" id="pl-market-reset">Reset</button>
+          </div>
         </div>
         <div class="pl-market-list">
           <table>
-            <thead><tr><th class="left">Player</th><th>Price</th><th><button type="button" data-order="week" id="pl-market-week"></button></th>
-              <th><button type="button" data-order="total" id="pl-market-total"></button></th></tr></thead>
+            <thead><tr id="pl-market-cols"></tr></thead>
             <tbody id="pl-market-rows"></tbody>
           </table>
           <p class="note" id="pl-market-note"></p>

@@ -25,7 +25,8 @@ from fpl_model import paths
 from fpl_model.site_export import deadlines
 
 OUT = paths.DATA / "site_public"
-ASSETS = ["style.css", "heatmap.js", "app.js"]
+FONTS = ["fonts/inter-latin.woff2", "fonts/inter-latin-ext.woff2", "fonts/inter-OFL.txt"]
+ASSETS = ["style.css", "heatmap.js", "app.js", *FONTS]
 SOLVER_ASSETS = ["lineup.js", "transfers.js", "chips.js", "kits.js", "planner.js", "solver.js"]
 # The local site's editable figures need its server, so their script never goes up; the pages then have none.
 EDITS_SCRIPT = re.compile(r'[ \t]*<script src="edits\.js"></script>\n')
@@ -102,7 +103,8 @@ def main(argv=None):
     assets = ASSETS + (SOLVER_ASSETS if api else [])
     # Overwrite in place: the repo sits in OneDrive, which locks a just-emptied folder while it syncs, so
     # deleting the tree fails (WinError 5). Only files left over from an earlier build are removed.
-    (OUT / "data").mkdir(parents=True, exist_ok=True)
+    for folder in ("data", "fonts"):
+        (OUT / folder).mkdir(parents=True, exist_ok=True)
     keep = {"index.html", "_headers", "robots.txt", *assets, *(f"data/{f.name}" for f in data_files), "data/deadlines.json"}
     for old in OUT.rglob("*"):
         if old.is_file() and old.relative_to(OUT).as_posix() not in keep:
