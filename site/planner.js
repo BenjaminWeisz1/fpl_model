@@ -483,7 +483,7 @@ window.Planner = (function () {
     for (const id of ["pl-market-club", "pl-market-max"]) $(id).classList.toggle("set", Boolean($(id).value));
     $("pl-market-reset").hidden = !term && Object.keys(ALL).every((key) => list[key] === ALL[key]);
 
-    const head = (key, text, spoken) => `<th aria-sort="${by !== key ? "none" : ascending ? "ascending" : "descending"}">` +
+    const head = (key, text, spoken) => `<th class="${typeof key === "number" ? "week" : ""}" aria-sort="${by !== key ? "none" : ascending ? "ascending" : "descending"}">` +
       `<button type="button" data-order="${key}"${spoken ? ` aria-label="${spoken}"` : ""}>${text}</button></th>`;
     $("pl-market-cols").innerHTML = `<th class="left">Player</th>${head("now", "Price")}` +
       shown.map((gw, i) => head(i, gw, `Gameweek ${gw}`)).join("") + head("total", from === to ? "Total" : `${week.gw}–${last}`, `Gameweeks ${week.gw} to ${last}`);

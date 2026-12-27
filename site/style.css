@@ -500,16 +500,19 @@ table.heat tr:hover td.name { background: #f0f2f6; }
 .pl-market-body td.left { white-space: normal; }
 .pl-market-body td button { display: block; padding: 0; border: none; background: none; color: inherit; font: inherit; font-weight: 600; text-align: left; cursor: pointer; }
 .pl-market-body small { color: var(--muted); font-size: 12px; }
-.pl-market-list { scrollbar-width: thin; }
-.pl-market-body table { table-layout: fixed; }
-.pl-market-body th { width: 32px; }
+/* Names get the width they need; what a wide list has to spare goes to the price, the weeks' boxes and the total. */
+.pl-market-list { scrollbar-width: thin; container-type: inline-size; }
+.pl-market-body table { table-layout: fixed; --spare: max(0px, 100cqi - 384px); }
+.pl-market-body th { width: calc(32px + .17 * var(--spare)); }
 .pl-market-body th:first-child { width: auto; }
-.pl-market-body th:nth-child(2) { width: 48px; }
-.pl-market-body th:last-child { width: 68px; }
+.pl-market-body th:nth-child(2) { width: calc(48px + .12 * var(--spare)); }
+.pl-market-body th:last-child { width: calc(68px + .12 * var(--spare)); }
 .pl-market-body td.left button { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pl-market-body td.week, .pl-market-body td:not(.left), .pl-market-body th:not(.left) { padding-left: 2px; padding-right: 2px; }
 .pl-market-body tr > :last-child { padding-left: 8px; padding-right: 10px; }
 .pl-market-body td.week span { display: block; font-size: 13px; padding: 4px 0; border-radius: 4px; text-align: center; }
+.pl-market-body th.week { text-align: center; }
+@container (min-width: 430px) { .pl-market-body td.week span { font-size: 14px; padding: 6px 0; } }
 .pl-market-body tbody tr { cursor: pointer; }
 .pl-market-body tbody tr:hover td { background: #f1eaf3; }
 .pl-market-body .note { padding: 0 16px; }
