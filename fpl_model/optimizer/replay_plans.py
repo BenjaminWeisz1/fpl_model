@@ -166,6 +166,12 @@ def free_hit_squad(week, held, bank, inputs):
     return squad
 
 
+def by_position(players, live):
+    """Players ordered keeper to forward. A week buys as many of each position as it sells, so its two lists ordered
+    this way pair each sale with a purchase of the same position; the plan's pages pair them by place in the list."""
+    return sorted(players, key=lambda p: live[p]["element_type"])
+
+
 def replay_plan(folder, n, inputs, chips=None):
     picks = pd.read_csv(folder / f"plan_{n}.csv", encoding="utf-8")
     held, bank, _ = opening_state(inputs)
@@ -218,7 +224,7 @@ def replay_plan(folder, n, inputs, chips=None):
         objective += weight(gw, first) * (raw + extras + price_credit) + weight(gw + 1, first) * ft_credit
         weeks.append(
             {"gw": gw, "chip": chip, "fts": fts, "transfers": len(bought), "hits": hits, "bank_before": bank_before, "bank": bank,
-             "in": bought, "out": sold, "squad": sorted(held), "playing": playing, "lineup": lineup, "bench": bench,
+             "in": by_position(bought, live), "out": by_position(sold, live), "squad": sorted(held), "playing": playing, "lineup": lineup, "bench": bench,
              "captain": captain, "vice": vice, "raw": raw, "decayed": weight(gw, first) * raw, "extras": extras,
              "ft_credit": ft_credit, "price_credit": price_credit}
         )
