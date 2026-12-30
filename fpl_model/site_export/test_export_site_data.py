@@ -128,13 +128,20 @@ class ProductionTests(unittest.TestCase):
                         self.assertIsNone(p[stat][i])
 
     def test_clean_sheet_is_p60_times_team_chance(self):
-        """Projections' clean sheet % is the player's: P60 x the team's chance, summed over a double (user, 2026-11-10)."""
+        """Projections' clean sheet % is the player's: P60 x the team's chance, summed over a double (user, 2026-11-10).
+
+        A midfielder's is higher when he may be taken off after 60 minutes (§335)."""
         c = self.components.assign(_cs=self.components["P60"] * self.components["CS_Prob_Team"] * self.components["Likelihood"])
         sums = c.groupby(["Player", "Team", "Round"])["_cs"].sum()
         for p in self.payload["players"]:
             for i, rnd in enumerate(self.rounds):
-                if p["cs"][i] is not None:
-                    self.assertAlmostEqual(p["cs"][i], sums.loc[(p["name"], p["team"], rnd)], delta=2e-4)
+                if p["cs"][i] is None:
+                    continue
+                expected = sums.loc[(p["name"], p["team"], rnd)]
+                if p["pos"] == "M":
+                    self.assertGreaterEqual(p["cs"][i], expected - 2e-4)
+                else:
+                    self.assertAlmostEqual(p["cs"][i], expected, delta=2e-4)
 
     def test_points_total_matches_predicted_points(self):
         table = self.points.set_index(["Player", "Team"])
