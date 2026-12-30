@@ -3,6 +3,7 @@ import unittest
 
 import pandas as pd
 
+from fpl_model.defcon_scaling import MINUTE_COLUMNS
 from fpl_model.minutes_penalties_cs.build_minutes_probabilities import NAME_COL, fixture_minutes
 
 CODES = {"Man City": "MCI", "Spurs": "TOT", "Man Utd": "MUN"}
@@ -24,12 +25,13 @@ class FixtureMinutes(unittest.TestCase):
             {"ID": 411, "Gameweek": 25, "Opponent": "MUN", "Home": True, "xMins": 81.5},
             {"ID": 7, "Gameweek": 25, "Opponent": "MCI", "Home": False, "xMins": 80.0},
             {"ID": 7, "Gameweek": 26, "Opponent": "MUN", "Home": True, "xMins": 70.0},
-        ]).assign(P_Full=.4, P_SubOff=.4, Min_SubOff=72.0)
+        ]).assign(P_Full=.4, P_SubOff=.4, Min_SubOff=72.0, P_SubOn=.1, Min_SubOn=20.0)
         out = fixture_minutes(MINUTES, SLATE, CODES, [25, 26], breakdown).set_index(["Player", "MatchID"])
         self.assertEqual(out.loc[("Haaland", 1), "xMins"], 83)
         self.assertEqual(out.loc[("Haaland", 2), "xMins"], 82)  # Half up, as minutes.csv.
         self.assertEqual(out.loc[("Haaland", 2), "Likelihood"], 0.06)
         self.assertEqual(out.loc[("Son", 3), "xMins"], 70)
+        self.assertEqual(out.loc[("Son", 3), MINUTE_COLUMNS].tolist(), [.4, .4, 72.0, .1, 20.0])
         self.assertEqual(len(out), 4)  # Haaland has no fixture in round 26: a blank.
 
     def test_without_a_capture_a_double_shares_the_round_figure(self):
@@ -37,6 +39,7 @@ class FixtureMinutes(unittest.TestCase):
         self.assertEqual(out.loc[("Haaland", 1), "xMins"], 44)
         self.assertEqual(out.loc[("Haaland", 2), "xMins"], 44)
         self.assertEqual(out.loc[("Son", 1), "xMins"], 80)
+        self.assertTrue(out[MINUTE_COLUMNS].isna().all(axis=None))
 
 
 if __name__ == "__main__":

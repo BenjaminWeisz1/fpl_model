@@ -18,6 +18,7 @@ import pandas as pd
 from scipy import stats
 
 from fpl_model import config, paths
+from fpl_model.defcon_scaling import DEFCON_P90_MAX, MINUTE_COLUMNS
 from fpl_model.league_rates import (  # noqa: E402
     RECORDED_TEAM_MINUTES,
     check_minutes_round,
@@ -52,8 +53,6 @@ OUT_FILE = paths.current_file("simulation_features.csv", root=paths.CURRENT)
 from fpl_model.forecast_horizon import GAMEWEEKS  # noqa: E402  (the forecast window, set in one place)
 
 THRESHOLD = {"D": 10, "M": 12, "F": 12, "G": 0}
-# Highest 90-minute defcon probability passed to invert_mu; observed legitimate values reach ~0.91
-DEFCON_P90_MAX = 0.98
 # Substitute uplift on expected short appearances (CHANGELOG §100–§102). The goal/assist loop learns
 # starter-equivalent per-90 rates; cameos run hotter (fresh legs, open games), so expected 1-59 minute
 # appearances, (P1 - P60) x SHORT_MINUTES (simulate_bonus.AVG_MINUTES_SHORT), get the minutes-weighted
@@ -161,6 +160,8 @@ def main():
     # Minutes and penalty attempts per player and fixture, keyed (Web_Name or Player, MatchID, Round).
     fixture_minutes = pd.read_csv(MINUTES_FIXTURES_FILE, encoding="utf-8-sig")
     minutes_by_fixture = {(r.Player, r.MatchID, r.Round): (r.xMins, r.P60, r.AppPts, r.Off60) for r in fixture_minutes.itertuples()}
+    ways_by_fixture = fixture_minutes.set_index(["Player", "MatchID", "Round"])[MINUTE_COLUMNS].to_dict("index")
+    no_minutes = dict.fromkeys(MINUTE_COLUMNS, 0.0)
     pen_by_fixture = {(r.Player, r.MatchID, r.Round): r.PenAttempts for r in penalties.itertuples()}
 
     all_rows = []
@@ -236,6 +237,7 @@ def main():
                     "GW": gw, "Round": round_num,
                     "Opponent": fixture_row["Opponent"], "Venue": fixture_row["Venue"],
                     "xMins": xmins, "xMins_Raw": xmins, "P1": p1, "P60": p60, "Off60": off60,
+                    **ways_by_fixture.get((prow["Web_Name"], match_id, round_num), no_minutes),
                     "NPG90_scaled": scaled_npg90, "Ast90_scaled": scaled_ast90,
                     "PenAttempts": pen_attempts,
                     "FPLOnly_Ast90": fpl_only_ast90,

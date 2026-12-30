@@ -59,7 +59,7 @@ import seaborn as sns
 from matplotlib.colors import LinearSegmentedColormap
 from matplotlib.patches import Rectangle
 
-from fpl_model.defcon_scaling import points_mu90, prob_at_minutes  # noqa: E402
+from fpl_model.defcon_scaling import hit_chance  # noqa: E402
 from fpl_model.league_rates import penalty_rates  # noqa: E402
 
 # Configuration
@@ -746,8 +746,8 @@ def next_gameweek_charts() -> None:
       Goals   = NPG90_scaled * xMins/90  +  expected penalty goals
       Assists = Ast90_scaled * xMins/90
       G+A     = Goals + Assists
-      Defcon  = P(defcon stat >= position threshold) at this week's xMins,
-                re-scaled from the unscaled 90-minute rate (see
+      Defcon  = P(defcon stat >= position threshold) over the minutes he
+                may get this week, from the unscaled 90-minute rate (see
                 defcon_scaling.py for why it is re-scaled here, rather than
                 taken from predictions_defensive.csv's scaled column).
 
@@ -788,8 +788,7 @@ def next_gameweek_charts() -> None:
     weight = sim["Likelihood"]
     sim["Goals"] = sim["NPG90_scaled"] * minutes_frac * weight
     sim["Assists"] = sim["Ast90_scaled"] * minutes_frac * weight
-    sim["Defcon"] = prob_at_minutes(points_mu90(sim["Defcon_Mu90"].fillna(0.0), sim["Pos"]),
-                                    sim["xMins"], sim["Threshold"]) * weight
+    sim["Defcon"] = hit_chance(sim) * weight
     sim["Opponent"] = _fixture_labels(sim["Opponent"].map(team_short).fillna(sim["Opponent"]), sim["Venue"], weight)
     sim = sim.groupby(["Player", "Web_Name", "Pos", "Team"], sort=False, as_index=False).agg(
         Goals=("Goals", "sum"), Assists=("Assists", "sum"), Defcon=("Defcon", "sum"), Opponent=("Opponent", " + ".join))

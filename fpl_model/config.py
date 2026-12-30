@@ -110,6 +110,9 @@ _SETTINGS = [
             "§193, §195", choices=("forecast", "trailing")),
     Setting("DEFCON_POINTS_CALIBRATION", "bool", True, "defender Defcon_Mu90 x 1.083 for defcon points", "§153, §159",
             pending="refit when a season ends"),
+    Setting("DEFCON_OVER_MINUTES", "bool", True,
+            "defcon chance averaged over the minutes a player may get; 0 = the chance at expected minutes", "§337",
+            pending="GW18-22 check: research.defcon.evaluate_minutes_mix --first 18"),
     # defcon model (fpl_model/defcon)
     Setting("DEFCON_TUNE", "bool", False, "re-run the ~5 h hyper-parameter search instead of the locked configs",
             "§19, §27"),

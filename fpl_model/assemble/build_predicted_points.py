@@ -40,7 +40,7 @@ from fpl_model.card_points import (  # noqa: E402
     forecast_cameo_share,
 )
 from fpl_model.clean_sheet_exposure import clean_sheet_given_60  # noqa: E402
-from fpl_model.defcon_scaling import points_mu90, prob_at_minutes  # noqa: E402
+from fpl_model.defcon_scaling import hit_chance  # noqa: E402
 from fpl_model.keeper_saves import (
     goalkeeper_event_rates,  # noqa: E402
     save_fixture_multiplier,
@@ -151,20 +151,9 @@ def score_fixtures(sim_features, gk_saves_per_90, save_reference, cards):
         cards: card_inputs() of the same rows.
     """
     sim_features = sim_features.copy()
-    # Defcon point-estimate probability, re-scaled to the CURRENT expected
-    # minutes. This used to join predictions_defensive.csv's "Probability"
-    # column, which predict.py had already scaled internally -- but predict.py
-    # now runs in part 1 of the pipeline (run_post_gameweek.py), a day or more
-    # before minutes_probabilities.csv is refreshed, so that column is scaled
-    # by last week's minutes and its GW labels point at the wrong rounds.
-    # simulation_features.csv carries the unscaled 90-minute rate
-    # (Defcon_Mu90, inverted from Probability_at_90min) alongside this week's
-    # xMins, so scaling here reproduces the same number from fresh inputs.
-    sim_features["Defcon_Prob"] = prob_at_minutes(
-        points_mu90(sim_features["Defcon_Mu90"].fillna(0.0), sim_features["Pos"]),
-        sim_features["xMins"],
-        sim_features["Threshold"],
-    )
+    # From the 90-minute rate rather than predictions_defensive.csv's scaled column: predict.py runs in part 1, before this
+    # week's minutes are known.
+    sim_features["Defcon_Prob"] = hit_chance(sim_features)
 
     pts_per_goal = sim_features["Pos"].map(PTS_PER_GOAL)
     cs_pts_rate = sim_features["Pos"].map(CS_PTS)

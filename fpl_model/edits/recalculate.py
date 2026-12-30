@@ -143,22 +143,25 @@ class Model:
 
     def _add_start_split(self, rows):
         """Add Start (the chance of starting), the minutes of a start and of a cameo, and Comes_On (the chance of
-        coming on when not starting), from FPL Review's breakdown."""
+        coming on when not starting), Full_Share (of his starts, how many he finishes) and Usual_Off_Minute (when he goes off
+        in the others), from FPL Review's breakdown."""
         b = read("fplreview_minutes_breakdown.csv")
         fixtures = read("minutes_probabilities_fixtures.csv")[["ID", "Round", "Opponent", "Home", "Player", "MatchID"]]
         b = b.merge(fixtures, left_on=["ID", "Gameweek", "Opponent", "Home"], right_on=["ID", "Round", "Opponent", "Home"],
                     how="inner", validate="one_to_one")
         start, rest = b["P_Full"] + b["P_SubOff"], b["P_SubOn"] + b["P_Unused"]
         b["Start"], b["P_Unused"] = start, b["P_Unused"]
+        b["Full_Share"] = (b["P_Full"] / start).where(start > FEW_STARTS)
+        b["Usual_Off_Minute"] = b["Min_SubOff"].where(b["P_SubOff"] > FEW_STARTS)
         b["Start_Minutes"] = ((b["P_Full"] * b["Min_Full"] + b["P_SubOff"] * b["Min_SubOff"]) / start).where(start > FEW_STARTS)
         b["Comes_On"] = (b["P_SubOn"] / rest).where(rest > LITTLE_REST)
         b["Cameo_Minutes"] = b["Min_SubOn"].where(b["P_SubOn"] > FEW_CAMEOS)
         typical = b[b["Start"].between(*ROTATED)]
-        for column in ("Start_Minutes", "Comes_On", "Cameo_Minutes"):
+        for column in ("Start_Minutes", "Comes_On", "Cameo_Minutes", "Full_Share", "Usual_Off_Minute"):
             own = b.groupby("ID")[column].transform("mean")
             position = b["Pos"].map(typical.groupby("Pos")[column].median()).fillna(b["Pos"].map(b.groupby("Pos")[column].median()))
             b[column] = b[column].fillna(own).fillna(position).fillna(0.0)
-        columns = ["Start", "P_Unused", "Start_Minutes", "Comes_On", "Cameo_Minutes"]
+        columns = ["Start", "P_Unused", "Start_Minutes", "Comes_On", "Cameo_Minutes", "Full_Share", "Usual_Off_Minute"]
         return rows.merge(b.rename(columns={"Player": "Web_Name"})[[*FIXTURE, *columns]], on=FIXTURE, how="left", validate="one_to_one")
 
     def _check(self):
@@ -204,6 +207,9 @@ class Model:
                 p60 = np.round(interpolate(minutes, self.lookup["xMins"].values, self.lookup["P60"].values), 4)
                 rows.loc[at, "xMins_Raw"], rows.loc[at, "xMins"] = minutes, minutes * self.clock
                 rows.loc[at, "AppPts"], rows.loc[at, "P60"], rows.loc[at, "P1"] = appearance, p60, appearance - p60
+                rows.loc[at, "Full"], rows.loc[at, "Taken_Off"] = chance * r["Full_Share"], chance * (1 - r["Full_Share"])
+                rows.loc[at, "Brought_On"] = (1 - chance) * r["Comes_On"]
+                rows.loc[at, "Off_Minute"], rows.loc[at, "On_Minutes"] = r["Usual_Off_Minute"], r["Cameo_Minutes"]
                 rows.loc[at, "P_Unused"], rows.loc[at, "Start"] = (1 - chance) * (1 - r["Comes_On"]), chance
                 touched |= at
         for code, rating in edits["teams"].items():

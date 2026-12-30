@@ -237,6 +237,10 @@ paired player-cluster 95% intervals for both differences favor the update.
 ECE worsens in the pooled results, so improved calibration is not claimed.
 Full results are in `experiment_20261020/historical_results.json`.
 
+## From a 90-minute mean to defcon points
+
+A threshold chance isn't linear in minutes: 63 expected minutes that mean "88 or nothing" are worth far more than a sure 63. `defcon_scaling.hit_chance` therefore averages the chance over the ways a player may be used: FPL Review's chances of a full match, of being taken off (minutes spread around the mean one) and of coming on, or, in a week without its capture, 60+ minutes, a cameo or nothing. Against the chance at expected minutes, the squared error of defcon points fell by 0.010 (95% interval 0.008 to 0.013) on 2025/26 and early 2026/27 matches and by 0.006 (0.003 to 0.009) on our own forecasts of eight gameweeks, where 442 forecast points became 575 against 608 scored. `DEFCON_OVER_MINUTES=0` reverts it.
+
 ## Points calibration
 
 Defender forecasts ran under FPL's real `Defensive_Contribution` hits, so `fpl_model/defcon_scaling.py` multiplies a defender's 90-minute mean by 1.083 for defcon points, the defcon charts and `player_ratings.csv`. Bonus keeps the raw mean. It's applied downstream, so this model's own outputs are unchanged. `DEFCON_POINTS_CALIBRATION=0` reverts it; refit it when a season ends. It was adopted by user decision although it narrowly failed its pre-registered test.
