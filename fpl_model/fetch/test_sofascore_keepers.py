@@ -1,5 +1,6 @@
 """Keepers' Sofascore player pages: import, penalty rates, non-penalty columns, chart table. Synthetic, no network."""
 import unittest
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pandas as pd
@@ -65,6 +66,78 @@ class ImportAndBuild(Base):
         self.capture('st2', f.BASE + '/player/7/unique-tournament/17/season/76986/statistics/overall', revised)
         self.assertEqual(w.import_inbox(self.raw, self.inbox)['imported'], {'player_revised': 1})
         self.assertEqual(len(list((self.raw / 'players' / '7').glob('17_76986.json.revision.*'))), 1)
+
+
+class PlanRefresh(Base):
+    NOW = datetime(2026, 12, 29, tzinfo=UTC)
+
+    def page(self, name, payload, checked):
+        f.atomic_json(self.raw / 'players' / '7' / name,
+                      {'payload': payload, 'sha256': f.digest(payload), 'retrieved_at': checked.isoformat()})
+
+    def routes(self, tournaments, checked, seasons_checked=None, **kwargs):
+        """Planned pages, by file name, for a player whose *tournaments* {id: (season id, label)} are all cached."""
+        self.page('seasons.json', {'uniqueTournamentSeasons': [
+            {'uniqueTournament': {'id': t, 'name': 'x'}, 'seasons': [{'id': s, 'year': y}]}
+            for t, (s, y) in tournaments.items()]}, seasons_checked or self.NOW)
+        for t, (s, _) in tournaments.items():
+            self.page(f'{t}_{s}.json', {'statistics': {'expectedGoals': 1.0}}, checked)
+        result = k.plan_pages(self.raw, [('ARS', 'Seven', 7)], 'expectedGoals', now=self.NOW, **kwargs)
+        return [k.route_path(self.raw, c['url'][len(f.BASE):])[0].name for c in result['capture']]
+
+    def test_ended_tournament_is_not_refreshed(self):
+        cup = {16: (58210, '2026')}
+        self.assertEqual(self.routes(cup, datetime(2026, 11, 19, tzinfo=UTC)), [])
+        self.assertEqual(self.routes(cup, datetime(2026, 7, 10, tzinfo=UTC)), ['16_58210.json'])
+
+    def test_national_team_league_waits_for_a_break(self):
+        league, end = {10783: (89945, '26/27')}, datetime(2026, 11, 21, tzinfo=UTC)
+        self.assertEqual(self.routes(league, end + timedelta(days=4), break_end=end), [])
+        self.assertEqual(self.routes(league, end - timedelta(days=4), break_end=end), ['10783_89945.json'])
+
+    def test_premier_league_page_skipped_only_on_request(self):
+        current = {17: (96668, '26/27'), 7: (96518, '26/27')}
+        checked = self.NOW - timedelta(days=7)
+        self.assertEqual(self.routes(current, checked), ['17_96668.json', '7_96518.json'])
+        self.assertEqual(self.routes(current, checked, skip_premier_league=True), ['7_96518.json'])
+
+    def test_old_seasons_page_is_checked_again(self):
+        self.assertEqual(self.routes({}, self.NOW, seasons_checked=self.NOW - timedelta(days=31)), ['seasons.json'])
+
+    def test_unchanged_recapture_counts_as_checked(self):
+        route = '/player/7/statistics/seasons'
+        client = f.Client(raw=self.raw)
+        k.store(client, self.raw, route, SEASONS, retrieved_at='2026-11-01T00:00:00Z')
+        self.assertEqual(k.store(client, self.raw, route, SEASONS, retrieved_at='2026-12-20T00:00:00Z'),
+                         'player_unchanged')
+        self.assertEqual(k.last_checked(self.raw / 'players' / '7' / 'seasons.json'),
+                         datetime(2026, 12, 20, tzinfo=UTC))
+
+
+class PremierLeagueRows(Base):
+    def test_totals_are_summed_from_matches(self):
+        from fpl_model.fetch import sofascore_finishing as sf
+
+        def put(folder, name, payload, **extra):
+            f.atomic_json(self.raw / folder / name, {'payload': payload, 'sha256': f.digest(payload), **extra})
+        put('players/7', 'seasons.json', SEASONS)
+        write_csv(self.data / 'sofascore_player_match_stats.csv',
+                  [dict(Player_ID_Sofascore='7', Local_Player='Seven', Player_Sofascore='S', Kickoff='2026-09-01')],
+                  ['Player_ID_Sofascore', 'Local_Player', 'Player_Sofascore', 'Kickoff'])
+        season = str(f.CURRENT_SEASON)
+        for event, stats in ((1, {'minutesPlayed': 90, 'goals': 2, 'expectedGoals': 1.5, 'totalShots': 4}),
+                             (2, {'minutesPlayed': 30}), (3, {})):
+            put(f'matches/{season}', f'{event}.json',
+                {'home': {'players': [{'player': {'id': 7}, 'statistics': stats}]}, 'away': {'players': []}},
+                event={'season': {'id': 96668, 'year': '26/27'}})
+            if event < 3:
+                put(f'shotmap/{season}', f'{event}.json', {'shotmap': [
+                    {'player': {'id': 7}, 'situation': 'penalty', 'shotType': 'goal' if event == 1 else 'save'}]})
+        with self.assertRaisesRegex(ValueError, 'No shot map for match 3'):
+            sf.premier_league_rows(self.raw, self.data)
+        put(f'shotmap/{season}', '3.json', {'shotmap': []})
+        row = sf.premier_league_rows(self.raw, self.data).iloc[0]
+        self.assertEqual([row[c] for c in sf.STAT_FIELDS], [2, 120, 2, 1, 2, 1.5, 4])
 
 
 class Chart(unittest.TestCase):

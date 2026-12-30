@@ -6,6 +6,10 @@ players: the top TOP_N midfielders and forwards by predicted points (predicted_p
 TOP_DEFENDERS defenders by non-penalty goal rating (player_ratings.csv NPG) among those with more than MIN_NEXT_XMINS
 FPL Review xMins over the next NEXT_GAMEWEEKS gameweeks (user decision, 2026-11-19).
 
+This season's Premier League figures are added up from the cached match line-ups and shot maps
+(`premier_league_rows`), which the weekly round collection saves anyway, so `plan` never lists that page. They run to
+the last collected round.
+
 `build` writes data/current/sourced/sofascore_player_finishing_seasons.csv, one row per player, competition and
 season, with NPG = goals - penaltyGoals and NPxG = expectedGoals - penaltiesTaken x the mean xG of a penalty in the
 cached match shot maps (the season pages' xG includes penalties; checked against 2026/27 shot maps, §259).
@@ -15,6 +19,7 @@ Run locally:
 """
 import argparse
 import json
+from collections import Counter, defaultdict
 from pathlib import Path
 
 import pandas as pd
@@ -67,7 +72,46 @@ def top_outfield(data=f.DATA, n=TOP_N, defenders=TOP_DEFENDERS, positions=POSITI
 
 
 def plan(raw=f.RAW, data=f.DATA):
-    return pages.plan_pages(raw, top_outfield(data), 'expectedGoals')
+    return pages.plan_pages(raw, top_outfield(data), 'expectedGoals', pages.last_break_end(data),
+                            skip_premier_league=True)
+
+
+def premier_league_rows(raw, data=f.DATA):
+    """This season's Premier League row for every player with cached pages, summed from the cached matches: the same
+    totals as his season page.
+
+    Raises:
+        ValueError: a cached match has no shot map, so its penalties are unknown.
+    """
+    raw = Path(raw)
+    totals, season = defaultdict(Counter), {}
+    for path in sorted((raw / 'matches' / str(f.CURRENT_SEASON)).glob('*.json')):
+        shotmap = raw / 'shotmap' / str(f.CURRENT_SEASON) / path.name
+        if not shotmap.exists():
+            raise ValueError(f'No shot map for match {path.stem}: collect it (sofascore_weekly plan)')
+        env = json.loads(path.read_text(encoding='utf-8'))
+        season = env['event']['season']
+        for side in ('home', 'away'):
+            for player in env['payload'][side]['players']:
+                stats = player.get('statistics') or {}
+                if not stats.get('minutesPlayed'):
+                    continue
+                total = totals[player['player']['id']]
+                total['appearances'] += 1
+                for field in ('minutesPlayed', 'goals', 'expectedGoals', 'totalShots'):
+                    total[field] += stats.get(field) or 0
+        for shot in pages.load(shotmap)['shotmap']:
+            if shot.get('situation') == 'penalty':
+                totals[shot['player']['id']]['penaltiesTaken'] += 1
+                totals[shot['player']['id']]['penaltyGoals'] += shot.get('shotType') == 'goal'
+    names = pages.player_names(data)
+    tracked = {int(p.parent.name) for p in (raw / 'players').glob('*/seasons.json')}
+    return pd.DataFrame([
+        {'Player_ID_Sofascore': pid, 'Player_Sofascore': names['Player_Sofascore'].get(pid, ''),
+         'Local_Player': names['Local_Player'].get(pid, ''), 'Tournament_ID': pages.PREMIER_LEAGUE,
+         'Tournament': 'Premier League', 'Season_ID': season['id'], 'Season_Label': season['year'],
+         'Season_Start': f.CURRENT_SEASON, **{field: total[field] for field in STAT_FIELDS}}
+        for pid, total in sorted(totals.items()) if pid in tracked])
 
 
 def penalty_xg(raw):
@@ -82,6 +126,11 @@ def penalty_xg(raw):
 def build(raw=f.RAW, data=f.DATA):
     pen_xg = penalty_xg(raw)
     out = pages.season_rows(raw, data, STAT_FIELDS, keep=None)
+    league = premier_league_rows(raw, data)
+    if not league.empty:
+        if not out.empty:  # cached pages for this season are older than the matches
+            out = out[(out['Tournament_ID'] != pages.PREMIER_LEAGUE) | (out['Season_Start'] != f.CURRENT_SEASON)]
+        out = pd.concat([out, league], ignore_index=True)
     out = out[~out['Player_ID_Sofascore'].isin(pages.goalkeeper_ids(data))] if not out.empty else out
     if out.empty:
         return {'rows': 0}
