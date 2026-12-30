@@ -467,20 +467,25 @@
       (job.finished ? ` · ${new Date(job.finished * 1000).toLocaleString([], { dateStyle: "medium", timeStyle: "short" })}` : "");
     $("s-result-meta").title = plan.measured || "";
 
-    // Headline numbers: points as projected (after hits), not the solver's decayed objective.
+    // Headline numbers: points as projected (after hits), then what the solver ranks plans by (its objective).
     const total = sum(weeks.map((w) => w.xp)), gain = total - sum(weeks.map((w) => w.baseline_xp));
     const bought = sum(weeks.filter((w) => w.chip !== "wc" && w.chip !== "fh").map((w) => w.transfers));
     const hits = sum(weeks.map((w) => w.hits));
     const wildcard = weeks.find((w) => w.chip === "wc");
+    const score = plan.objective_gain; // missing from a solver deployed before 2026-12-28
+    const scoreParts = score && [["points", score.points], ["bench and vice", score.bench],
+      ["free transfers", score.free_transfers], ["prices", score.prices]]
+      .filter(([k, v]) => k === "points" || Math.abs(v) >= 0.05).map(([k, v]) => `${k} ${signed(v)}`).join(" · ");
     $("s-stats").innerHTML = [
       ["Projected points", total.toFixed(1), `${span}, after hits`],
+      ...(score ? [["Solver score", signed(score.total), `v no transfers, later weeks count less: ${scoreParts}`]] : []),
       ["Against no transfers", signed(gain), `the squad you have, best XI each week`],
       ["Transfers", String(bought), (hits ? `${hits} hit${hits === 1 ? "" : "s"} (−${hits * 4})` : "no hits") +
         (wildcard ? `, plus a Wildcard in GW${wildcard.gw}` : "")],
       ...(plan.price ? [["Price changes", `${signed(plan.price.credit)} pts`,
         `this week's moves before ${new Date(plan.price.deadline).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })}; ` +
         `0.1M = ${plan.price.value_per_tenth.toFixed(2)} pts`]] : []),
-    ].map(([k, v, sub]) => `<div class="s-stat"><div class="label">${k}</div><div class="s-stat-v${k.startsWith("Against") ? (gain >= 0 ? " up" : " down") : ""}">${v}</div>` +
+    ].map(([k, v, sub]) => `<div class="s-stat"><div class="label">${k}</div><div class="s-stat-v${k.startsWith("Against") || k === "Solver score" ? (v.startsWith("+") ? " up" : " down") : ""}">${v}</div>` +
       `<div class="label">${esc(sub)}</div></div>`).join("");
 
     $("s-now").innerHTML = drawNow(plan, P);

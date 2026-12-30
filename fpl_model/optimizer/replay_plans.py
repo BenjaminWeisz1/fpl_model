@@ -282,9 +282,21 @@ def baseline(inputs):
         after = next_fts(fts, 0)
         credit = FT_VALUE * (after - fts)
         objective += weight(gw, first) * (points + extras) + weight(gw + 1, first) * credit
-        weeks.append({"gw": gw, "raw": points, "decayed": weight(gw, first) * points, "captain": captain, "fts": fts})
+        weeks.append({"gw": gw, "raw": points, "decayed": weight(gw, first) * points, "captain": captain, "fts": fts,
+                      "extras": extras, "ft_credit": credit, "price_credit": 0.0})
         fts = after
     return {"weeks": weeks, "objective": objective}
+
+
+def objective_parts(weeks):
+    """The objective split into its parts, each with the time decay applied; they add up to the objective."""
+    first = weeks[0]["gw"]
+    return {
+        "points": sum(w["decayed"] for w in weeks),
+        "bench": sum(weight(w["gw"], first) * w["extras"] for w in weeks),
+        "free_transfers": sum(weight(w["gw"] + 1, first) * w["ft_credit"] for w in weeks),
+        "prices": sum(weight(w["gw"], first) * w["price_credit"] for w in weeks),
+    }
 
 
 def label(p, gw, inputs):
@@ -344,10 +356,13 @@ def site_plan(plan, base, inputs, run, constraints):
               "lineup": w["lineup"], "bench": w["bench"], "captain": w["captain"], "vice": w["vice"],
               "xp": round(w["raw"], 2), "baseline_xp": round(b["raw"], 2)}
              for w, b in zip(plan["weeks"], base["weeks"], strict=True)]
+    parts, base_parts = objective_parts(plan["weeks"]), objective_parts(base["weeks"])
     unproven = plan.get("unproven")
     return {"mode": run.get("mode", "deep"), "measured": run.get("measured"), "gws": gws,
             "proven": unproven is None, "gap": unproven["gap"] if unproven else None,
             "objective": round(plan["objective"], 2), "baseline_objective": round(base["objective"], 2),
+            "objective_gain": {"total": round(plan["objective"] - base["objective"], 2),
+                               **{k: round(parts[k] - base_parts[k], 2) for k in parts}},
             "price": ({"credit": round(sum(w["price_credit"] for w in plan["weeks"]), 2),
                        "value_per_tenth": inputs["price"]["value_per_tenth"], "deadline": inputs["price"]["deadline"],
                        "chances": {str(p): c for p, c in inputs["price"]["chances"].items() if int(p) in ids}}
