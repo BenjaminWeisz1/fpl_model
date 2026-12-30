@@ -26,7 +26,6 @@ OUT_FWD = "finishing/finishing_top_forwards.png"
 OUT_MID50 = "finishing/finishing_top50_midfielders.png"
 SHOWN = 30
 MID50 = 50  # user request: the 50 midfielders with most predicted points, in two columns of 25
-FWD_N = 20  # user request: the 20 forwards with most predicted points
 SCORE = "Finishing\nrating"
 
 
@@ -74,18 +73,18 @@ def main():
         return 0
     players = pd.read_csv(paths.current_file("players_current.csv"), encoding="utf-8-sig")
     df = table(seasons, finishing.top_outfield(), players)
-    scale = (df[SCORE].min(), df[SCORE].max())
+    fwds = table(seasons, finishing.top_forwards(), players)  # some may be outside the top N
+    scores = pd.concat([df[SCORE], fwds[SCORE]])
+    scale = (scores.min(), scores.max())
     render(df, OUT, "Players by finishing ability",
            limited(finishing.TOP_N, "midfielders and forwards")[:-1]
            + f", and the {finishing.TOP_DEFENDERS} defenders with the best non-penalty goal rating predicted to play "
            f"over {finishing.MIN_NEXT_XMINS} minutes in the next {finishing.NEXT_GAMEWEEKS} gameweeks.", scale)
     one_pos = ("Player", "Team", "Price")
-    # The midfielders (forwards) among the top N midfielders and forwards are exactly the top-k of their position.
+    # The midfielders among the top N midfielders and forwards are exactly the top-k of their position.
     mids = df[df["Pos"] == "M"]
-    top_fwds = finishing.top_outfield(n=FWD_N, defenders=0, positions=("F",))
-    fwds = df[df["Local_Player"].isin({name for _, name, _ in top_fwds})]  # all within the collected top N
     render(mids, OUT_MID, "Midfielders by finishing ability", limited(len(mids), "midfielders"), scale, meta=one_pos)
-    render(fwds, OUT_FWD, "Forwards by finishing ability", limited(FWD_N, "forwards"), scale,
+    render(fwds, OUT_FWD, "Forwards by finishing ability", limited(finishing.TOP_FORWARDS, "forwards"), scale,
            meta=one_pos)
     top_mids = finishing.top_outfield(n=MID50, defenders=0, positions=("M",))
     mid50 = df[df["Local_Player"].isin({name for _, name, _ in top_mids})]  # all within the collected top N

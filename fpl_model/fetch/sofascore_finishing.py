@@ -31,6 +31,7 @@ from fpl_model.fetch import sofascore_keepers as pages
 
 TOP_N = 100
 POSITIONS = ('M', 'F')  # user decision: midfielders and forwards only
+TOP_FORWARDS = 20  # user request: the forwards chart's players, collected even when outside the top TOP_N
 TOP_DEFENDERS = 10  # user decision: plus the best defenders by NPG rating who are expected to play
 MIN_NEXT_XMINS = 100
 NEXT_GAMEWEEKS = pages.NEXT_GAMEWEEKS
@@ -71,8 +72,14 @@ def top_outfield(data=f.DATA, n=TOP_N, defenders=TOP_DEFENDERS, positions=POSITI
     return pages.link_ids(top, data, name='Full_Name')
 
 
+def top_forwards(data=f.DATA):
+    """[(team, full name, Sofascore id)]: the TOP_FORWARDS forwards with the most predicted points."""
+    return top_outfield(data, TOP_FORWARDS, defenders=0, positions=('F',))
+
+
 def plan(raw=f.RAW, data=f.DATA):
-    return pages.plan_pages(raw, top_outfield(data), 'expectedGoals', pages.last_break_end(data),
+    tracked = list(dict.fromkeys(top_outfield(data) + top_forwards(data)))
+    return pages.plan_pages(raw, tracked, 'expectedGoals', pages.last_break_end(data),
                             skip_premier_league=True)
 
 

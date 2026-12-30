@@ -108,7 +108,8 @@ match pages (`sofascore_capture_*` downloads); `import` freezes them under `data
 `images/goalkeepers/shot_stopping.png`.
 
 **Finishers' player pages (CHANGELOG §259):** `python -u -X utf8 -m fpl_model.fetch.sofascore_finishing plan` lists
-the same pages for the top 100 midfielders and forwards by predicted points and the top 10 defenders by
+the same pages for the top 100 midfielders and forwards by predicted points, the top 20 forwards (some fall outside
+that 100) and the top 10 defenders by
 non-penalty goal rating predicted over 100 minutes in the next five gameweeks (about 47 current-season pages, 77 after an
 international break, plus ~110 seasons pages once a month and ~12 pages per new entrant). This season's Premier
 League page is never listed: `build` adds those figures up from the cached line-ups and shot maps, up to the last
