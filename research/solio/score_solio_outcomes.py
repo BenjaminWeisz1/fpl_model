@@ -1,6 +1,6 @@
 """
 Scores our forecasts and Solio's Baselines against what happened, stat by stat (protocol in
-data/validation/solio_outcomes_20261215/protocol.md).
+data/validation/solio_outcomes_20261215/protocol.md). A week without a usable Solio capture (GW16) is skipped.
 
 For each gameweek g, our forecast is the last pre-deadline part-2 snapshot of GW g, and Solio's is that
 snapshot's copy or the raw capture made before the deadline (compare_solio.solio_for_snapshot). Outcomes are
@@ -12,7 +12,8 @@ Solio as captured and with our fixture adjustment applied to it ("solio_fx"). Re
 difference with a player-cluster bootstrap interval, and the blend weight on ours. Benchmark only (§236).
 
 Run:
-    python -m research.solio.score_solio_outcomes [--first 11 --last 15]
+    python -m research.solio.score_solio_outcomes --folder solio_outcomes_<date> [--first 11 --last 15]
+The folder is made under data/validation/; one that already holds results is refused, so older evidence stays.
 """
 import argparse
 import json
@@ -25,7 +26,7 @@ from fpl_model import paths
 from fpl_model.defcon_scaling import points_mu90
 from fpl_model.solio.compare_solio import solio_for_snapshot
 
-OUT = paths.ROOT / "data" / "validation" / "solio_outcomes_20261215"
+OUT = paths.VALIDATION / "solio_outcomes_20261215"          # the first scoring, GW11-15; defcon_vs_solio's default
 SEASON = 2026
 DRAWS = 2000
 SEED = 20261215
@@ -45,8 +46,8 @@ RATE_STATS = {
 }
 
 
-def cached_json(name, url):
-    path = OUT / "raw" / name
+def cached_json(name, url, folder):
+    path = folder / "raw" / name
     if not path.is_file():
         path.parent.mkdir(parents=True, exist_ok=True)
         resp = requests.get(url, timeout=30)
@@ -55,19 +56,19 @@ def cached_json(name, url):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def outcomes(gameweeks):
+def outcomes(gameweeks, folder):
     """Player rows (FPL id, round, stats) and team-fixture clean sheets for the played gameweeks."""
-    teams = {t["id"]: t["short_name"] for t in cached_json("bootstrap_teams.json", BOOTSTRAP_URL)["teams"]}
+    teams = {t["id"]: t["short_name"] for t in cached_json("bootstrap_teams.json", BOOTSTRAP_URL, folder)["teams"]}
     players, sheets = [], []
     for gw in gameweeks:
-        fixtures = cached_json(f"fixtures_gw{gw}.json", FIXTURES_URL.format(gw=gw))
+        fixtures = cached_json(f"fixtures_gw{gw}.json", FIXTURES_URL.format(gw=gw), folder)
         unfinished = [f["id"] for f in fixtures if not f["finished"]]
         if unfinished:
             raise SystemExit(f"GW{gw} has unfinished fixtures {unfinished}; delete raw/ and rerun later")
         for f in fixtures:
             sheets.append({"Round": gw, "Team": teams[f["team_h"]], "CS": int(f["team_a_score"] == 0)})
             sheets.append({"Round": gw, "Team": teams[f["team_a"]], "CS": int(f["team_h_score"] == 0)})
-        for el in cached_json(f"live_gw{gw}.json", LIVE_URL.format(gw=gw))["elements"]:
+        for el in cached_json(f"live_gw{gw}.json", LIVE_URL.format(gw=gw), folder)["elements"]:
             players.append({"FPL_ID": el["id"], "Round": gw, **{k: el["stats"][k] for k in (
                 "minutes", "total_points", "goals_scored", "assists", "bonus", "defensive_contribution")}})
     return pd.DataFrame(players), pd.DataFrame(sheets)
@@ -113,8 +114,20 @@ def fixture_factors(o, cs):
     return o, cs
 
 
-def build_rows(gameweeks, played):
-    players, sheets = outcomes(played)
+def with_solio(gameweeks):
+    """The gameweeks that have a usable Solio capture; prints the ones skipped."""
+    kept = []
+    for gw in gameweeks:
+        solio, status = solio_for_snapshot(snapshot_for(gw))
+        if solio is None:
+            print(f"GW{gw} skipped: no usable Solio data ({status.get('reasons')})")
+        else:
+            kept.append(gw)
+    return kept
+
+
+def build_rows(gameweeks, played, folder):
+    players, sheets = outcomes(played, folder)
     rows, cs_rows, sources = [], [], {}
     for gw in gameweeks:
         snap = snapshot_for(gw)
@@ -198,16 +211,21 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--first", type=int, default=11)
     parser.add_argument("--last", type=int, default=15)
+    parser.add_argument("--folder", required=True, help="output folder under data/validation/")
     args = parser.parse_args()
-    gameweeks = list(range(args.first, args.last + 1))
-    j, c, sources = build_rows(gameweeks, gameweeks)
+    folder = paths.VALIDATION / args.folder
+    if (folder / "results.csv").is_file():
+        raise SystemExit(f"{folder} already holds results: name a new --folder")
+    weeks = list(range(args.first, args.last + 1))
+    # A skipped week has no Solio forecast made in it, but earlier captures are still scored on its matches.
+    j, c, sources = build_rows(with_solio(weeks), weeks, folder)
     frame = scored_frames(j, c)
     results = report(frame).round(4)
-    OUT.mkdir(parents=True, exist_ok=True)
-    results.to_csv(OUT / "results.csv", index=False, encoding="utf-8-sig")
-    j.to_csv(OUT / "player_rows.csv.gz", index=False, encoding="utf-8-sig")
-    c.to_csv(OUT / "clean_sheet_rows.csv", index=False, encoding="utf-8-sig")
-    (OUT / "sources.json").write_text(json.dumps(sources, indent=2), encoding="utf-8")
+    folder.mkdir(parents=True, exist_ok=True)
+    results.to_csv(folder / "results.csv", index=False, encoding="utf-8-sig")
+    j.to_csv(folder / "player_rows.csv.gz", index=False, encoding="utf-8-sig")
+    c.to_csv(folder / "clean_sheet_rows.csv", index=False, encoding="utf-8-sig")
+    (folder / "sources.json").write_text(json.dumps(sources, indent=2), encoding="utf-8")
     print(json.dumps(sources, indent=1))
     show = ["Stat", "Version", "Group", "rows", "clusters", "mean_y", "mean_ours", "mean_solio", "mse_ours",
             "mse_solio", "diff_pct", "diff_lo", "diff_hi", "w_ours", "w_lo", "w_hi"]

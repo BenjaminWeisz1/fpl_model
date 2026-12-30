@@ -5,8 +5,10 @@ that we don't, and the players we disagree on (protocol: data/validation/solio_o
 Reads score_solio_outcomes.py's player_rows.csv.gz (run that first) and writes defcon_*.csv beside it.
 
 Run:
-    python -m research.solio.defcon_vs_solio
+    python -m research.solio.defcon_vs_solio [--folder solio_outcomes_<date>]
 """
+import argparse
+
 import numpy as np
 import pandas as pd
 import statsmodels.api as sm
@@ -70,8 +72,8 @@ def prior_rates(history, row):
     return pd.DataFrame({"Season_DC90": season, "Recent_DC90": recent, "Season_Apps60": g.size()})
 
 
-def build():
-    j = pd.read_csv(OUT / "player_rows.csv.gz")
+def build(folder=OUT):
+    j = pd.read_csv(folder / "player_rows.csv.gz")
     j = j[j["Origin"].eq(j["Round"]) & j["Pos"].isin(["D", "M", "F"])].copy()
     j["FPL_Code"] = j["FPL_ID"].map(codes_by_id(sorted(j["Origin"].unique())))
     history = match_history()
@@ -212,16 +214,19 @@ def players(j):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--folder", default=OUT.name, help="score_solio_outcomes' folder under data/validation/")
+    folder = paths.VALIDATION / parser.parse_args().folder
     rng = np.random.default_rng(SEED)
-    j = build()
+    j = build(folder)
     groups = by_group(j, rng).round(4)
     dec = deciles(j).round(4)
     know = what_solio_knows(j, rng).round(4)
     ps = players(j).round(2)
-    groups.to_csv(OUT / "defcon_groups.csv", index=False, encoding="utf-8-sig")
-    dec.to_csv(OUT / "defcon_deciles.csv", index=False, encoding="utf-8-sig")
-    know.to_csv(OUT / "defcon_what_solio_knows.csv", index=False, encoding="utf-8-sig")
-    ps.to_csv(OUT / "defcon_players.csv", index=False, encoding="utf-8-sig")
+    groups.to_csv(folder / "defcon_groups.csv", index=False, encoding="utf-8-sig")
+    dec.to_csv(folder / "defcon_deciles.csv", index=False, encoding="utf-8-sig")
+    know.to_csv(folder / "defcon_what_solio_knows.csv", index=False, encoding="utf-8-sig")
+    ps.to_csv(folder / "defcon_players.csv", index=False, encoding="utf-8-sig")
     with pd.option_context("display.width", 260, "display.max_columns", 60, "display.max_rows", 200):
         print(groups.to_string(index=False))
         print(dec.to_string(index=False))
