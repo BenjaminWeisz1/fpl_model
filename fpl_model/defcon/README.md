@@ -26,6 +26,7 @@ The stage is `predict.py` (`python -m fpl_model.defcon.predict`), which runs the
 | `recent_defcon.py` | The causal EW recent rate, shared by training and serving, and the feature schemas |
 | `defender_model.py` | The locked monotonic defender configuration, league-level adjustment and centred isotonic calibrator |
 | `opponent_model.py` | The opponent factor `OppFactor` (step 3) |
+| `own_record.py` | Mixes the forecasts with each player's own record (a stage of its own, after `predict.py`) |
 | `model_cache.py` | The calibrated-model wrapper, `tune_and_calibrate` and the trained-model cache |
 | `evaluation.py` | Out-of-time metrics: log loss, AUC, Brier and reliability by evidence bucket |
 
@@ -236,6 +237,10 @@ held-out appearances, LL moves .479337 → .469948 and Brier .152891 → .151390
 paired player-cluster 95% intervals for both differences favor the update.
 ECE worsens in the pooled results, so improved calibration is not claimed.
 Full results are in `experiment_20261020/historical_results.json`.
+
+## Own record
+
+The model learns mostly from fbref-era seasons. `own_record.py`, the stage after `predict.py`, takes half of a defender's or midfielder's 90-minute mean from a plain average of his own defensive actions in FPL's counts (this season, last season at half weight, four matches of his role's average), moved by the model's fixture effect. The weight was chosen on 2022/23-2024/25. Held-out log loss then fell in 2025/26 and 2026/27 together: defenders 0.4062 to 0.4025, midfielders 0.2222 to 0.2175. On 2026/27 alone the gain is smaller than chance could give. Forwards keep the model's chance. `DEFCON_OWN_RECORD=0` reverts it.
 
 ## From a 90-minute mean to defcon points
 

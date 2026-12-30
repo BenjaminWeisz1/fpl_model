@@ -153,6 +153,12 @@ STAGES = [
                           "defcon_average_probabilities.csv"],
     },
     {
+        # Mixes each defender's and midfielder's forecast with his own record in FPL's counts; rewrites predict.py's files.
+        "label": "Defcon forecasts mixed with players' own records",
+        "script": SCRIPTS / "defcon" / "own_record.py",
+        "summary_files": ["predictions_defensive.csv", "defcon_average_probabilities.csv"],
+    },
+    {
         # Weekly ratings card (player_ratings.csv): NPG/Assists from
         # player_goal_assist_ratings.csv + fixture-neutral 90-minute defcon
         # from defcon_average_probabilities.csv. Fails loudly if either of

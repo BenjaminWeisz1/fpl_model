@@ -113,6 +113,9 @@ _SETTINGS = [
     Setting("DEFCON_OVER_MINUTES", "bool", True,
             "defcon chance averaged over the minutes a player may get; 0 = the chance at expected minutes", "§337",
             pending="GW18-22 check: research.defcon.evaluate_minutes_mix --first 18"),
+    Setting("DEFCON_OWN_RECORD", "bool", True,
+            "half of a defender's or midfielder's defcon mean from his own record; 0 = the model alone", "§338",
+            pending="GW18-22 check with DEFCON_OVER_MINUTES"),
     # defcon model (fpl_model/defcon)
     Setting("DEFCON_TUNE", "bool", False, "re-run the ~5 h hyper-parameter search instead of the locked configs",
             "§19, §27"),

@@ -220,17 +220,20 @@ def main():
                 # minutes-scaled internally by predict.py to the point-estimate
                 # xMins) -- we need the unscaled rate to re-scale fresh for each
                 # simulation draw's own randomly-sampled minutes.
-                defcon_prob_90 = 0.0
+                defcon_prob_90, mean_90 = 0.0, 0.0
                 if not defcon_row.empty:
                     this_match = defcon_row[defcon_row["MatchID"] == match_id]
                     if not this_match.empty:
                         defcon_prob_90 = this_match["Probability_at_90min"].values[0]
+                        mean_90 = this_match["Mean_at_90min"].values[0] if "Mean_at_90min" in this_match else 0.0
                 # A probability at or near 1 inverts to invert_mu's cap (60 actions), which once
                 # sent a defender's bonus forecast from 0.16 to 1.19 (CHANGELOG §97, §98).
                 if defcon_prob_90 > DEFCON_P90_MAX:
                     clipped_defcon.append((prow["Web_Name"], round_num, round(float(defcon_prob_90), 4)))
                     defcon_prob_90 = DEFCON_P90_MAX
                 mu90 = invert_mu(defcon_prob_90, threshold - 1)  # unscaled -- simulation scales by drawn minutes
+                if mu90 == 0 and mean_90 > 0:
+                    mu90 = mean_90  # a forward whose chance is 0 still makes tackles that count in bonus (§338)
 
                 all_rows.append({
                     "Player": player, "Web_Name": prow["Web_Name"], "Pos": pos, "Team": team, "Price": prow["Price"],

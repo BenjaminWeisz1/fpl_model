@@ -43,6 +43,10 @@ class HitChanceTests(unittest.TestCase):
         self.assertAlmostEqual(both[0], scaling.hit_chance(rows({"Full": 1.0}))[0])
         self.assertAlmostEqual(both[1], scaling.hit_chance(rows(blank))[0])
 
+    def test_mean_at_chance_undoes_the_tail(self):
+        self.assertAlmostEqual(float(scaling.mean_at_chance(scaling.nb_sf(7.3, 9), 10)), 7.3, places=4)
+        self.assertEqual(float(scaling.mean_at_chance(0.0, 10)), 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()

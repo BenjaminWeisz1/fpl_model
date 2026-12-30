@@ -15,6 +15,8 @@ probability should re-scale that mu with the CURRENT expected minutes through
 ``prob_at_minutes`` here (or over the minutes he may get, ``hit_chance``), because predict.py runs in part 1, a day or more
 before the minutes forecast is refreshed.
 """
+import functools
+
 import numpy as np
 from scipy import stats
 
@@ -22,7 +24,7 @@ from fpl_model import config
 from fpl_model.clean_sheet_exposure import SUB_OFF_SPREAD
 from fpl_model.league_rates import minute_bands
 
-__all__ = ["DEFCON_P90_MAX", "DEFENDER_POINTS_FACTOR", "MINUTE_COLUMNS", "hit_chance", "nb_sf", "points_mu90",
+__all__ = ["DEFCON_P90_MAX", "DEFENDER_POINTS_FACTOR", "MINUTE_COLUMNS", "hit_chance", "mean_at_chance", "nb_sf", "points_mu90",
            "points_prob_at_90", "prob_at_minutes"]
 
 # A 90-minute chance above this is clipped before it is turned into a mean: near 1 the mean runs away (§97, §98).
@@ -69,6 +71,20 @@ def prob_at_minutes(mu90, xmins, threshold):
     """
     mu_scaled = np.asarray(mu90, dtype=float) * np.asarray(xmins, dtype=float) / 90.0
     return nb_sf(mu_scaled, np.asarray(threshold) - 1)
+
+
+_MEANS = np.linspace(1e-6, 60, 60_001)
+
+
+@functools.cache
+def _chances(threshold):
+    return nb_sf(_MEANS, threshold - 1)
+
+
+def mean_at_chance(prob, threshold):
+    """The 90-minute mean behind each 90-minute chance of reaching *threshold* (one number); 0 for a chance of 0."""
+    prob = np.minimum(np.asarray(prob, dtype=float), DEFCON_P90_MAX)
+    return np.where(prob <= 1e-9, 0.0, np.interp(prob, _chances(int(threshold)), _MEANS))
 
 
 def _over_review_minutes(mu90, rows, threshold):
