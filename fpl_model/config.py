@@ -92,6 +92,10 @@ _SETTINGS = [
     Setting("GOAL_MODEL_TEAM_LINK", "bool", True,
             "goal/assist ratings tied to the team forecasts, role-aware, with FotMob passing stats for xAG", "§327, §328",
             pending="adopted by user decision (2026-12-24); weekly comparison with player_goal_assist_ratings_loop.csv; 0 reverts"),
+    Setting("GOAL_MODEL_FINISHING", "choice", "cb",
+            "career finishing (goals per npxG): cb = shrunk with 55 pseudo-goals, centre-backs towards their own average "
+            "and everyone else towards 1; one = 30 pseudo-goals towards 1 for everyone", "§346-§347",
+            pending="adopted by user decision (2026-12-30); season-end check (AGENDA); one reverts", choices=("cb", "one")),
     Setting("GOAL_MODEL_PREMATCH_LOG", "str", "",
             "research: write every row's pre-match rating here (ratings then go to <path>.ratings.csv)", "§72, §74"),
     Setting("GOAL_MODEL_NEW_PRIORS_FILE", "path", None, "research: new-player priors file (default the production one)",

@@ -3,7 +3,7 @@
 Replays every player-match in player_match_stats.csv from 2017, starting each player from a rating built from
 transfers.csv and new_player_priors.csv, and writes data/current/state/player_goal_assist_ratings.csv. Part-1 stage,
 after the team ratings, new-player priors and red-card player factors. The rating learns npxG and xAG; NPG/90 is the
-npxG rating times the player's shrunk career finishing, (career NPG + 30) / (career npxG + 30).
+npxG rating times the player's shrunk career finishing (finishing_ratios).
 
 The loop's ratings are then tied to the team forecasts (team_linked_ratings.py; GOAL_MODEL_TEAM_LINK=0 skips it). The
 loop's own go to player_goal_assist_ratings_loop.csv every run, to compare the two on each gameweek.
@@ -50,7 +50,10 @@ TEAM_FACTOR_EXPONENT = 0.15           # applied to the new team's attack rating 
 # new-player prior fits are scaled to it; in the opponent factor it cancels. Dividing the new team's attack by each
 # season's mean rating instead tied out of time (§181, §279).
 AVG_NPG_CONCEDED = 1.32023
-SHRINKAGE_PRIOR = 30                  # pseudo-goals added to career NPG and npxG in the finishing ratio
+SHRINKAGE_PRIOR = 30                  # pseudo-goals in the finishing ratio with GOAL_MODEL_FINISHING=one, and for keepers
+# Pseudo-goals in the live finishing ratio. Chosen: on five leagues the forecasts did best at 55, and anything from
+# 50 to 100 did about as well. To refit, run research/player_ratings/finishing_constant.py (§346).
+FINISHING_PRIOR = 55
 
 # Settings, declared with their defaults and evidence in fpl_model/config.py.
 ALPHA = config.get("GOAL_MODEL_ALPHA")                # learning-rate floor: the lowest weight the most recent match can be given
@@ -63,6 +66,7 @@ OPP_BETA_NPG = config.get("GOAL_MODEL_OPP_BETA_NPG")  # exponent dampening the o
 OPP_BETA_AST = config.get("GOAL_MODEL_OPP_BETA_AST")
 XAG_CALIBRATION = config.get("GOAL_MODEL_XAG_CALIBRATION")
 PREMATCH_LOG = config.get("GOAL_MODEL_PREMATCH_LOG")
+FINISHING = config.get("GOAL_MODEL_FINISHING")        # "cb": centre-backs' finishing shrinks to their own average; "one"
 TEAM_LINK = config.get("GOAL_MODEL_TEAM_LINK")        # tie the loop's ratings to the team forecasts
 SMOOTHING = config.get("GOAL_MODEL_SMOOTHING")         # "npxg": the filter for npxG, the rule for xAG; "filter"; "rule"
 FILTER_NPXG, FILTER_XAG = SMOOTHING in ("filter", "npxg"), SMOOTHING == "filter"
@@ -696,6 +700,42 @@ def smooth_ratings(player_stats, concede_lu, ctx: LoopContext):
     return ratings, mse_npxg, mse_xag
 
 
+def finishing_ratios(playerstats, players_current, listed_groups) -> dict:
+    """Return {player: career finishing, goals per npxG, shrunk}, which turns an npxG rating into goals.
+
+    With GOAL_MODEL_FINISHING=cb the ratio is (goals + 55 m) / (npxG + 55). m is 1, moved towards centre-backs' own
+    goals per npxG by the share of his minutes a player has spent there: they score about 15% fewer goals than their
+    npxG, and a ratio shrunk towards 1 left that in their forecasts (§346). A player with no match by position uses
+    his transfers.csv position. Goalkeepers, and everyone with GOAL_MODEL_FINISHING=one, keep (goals + 30) / (npxG + 30).
+    """
+    goals = playerstats['Goals'].fillna(0) - playerstats['PK'].fillna(0)
+    rows = pd.DataFrame({'Player': playerstats['Player'], 'goals': goals, 'npxG': playerstats['npxG'].fillna(0),
+                         'minutes': playerstats['Minutes'].fillna(0),
+                         'group': playerstats['_MatchPos'].map(_MATCH_GROUP)})
+    career = rows.groupby('Player')[['goals', 'npxG']].sum()
+    ratios = ((career.goals + SHRINKAGE_PRIOR) / (career.npxG + SHRINKAGE_PRIOR)).to_dict()
+    if FINISHING == "one":
+        return ratios
+
+    at_cb = rows.group.eq('CB')
+    cb_average = ((rows.goals[at_cb].sum() + SHRINKAGE_PRIOR) / (rows.npxG[at_cb].sum() + SHRINKAGE_PRIOR))
+    known = rows[rows.group.notna()]
+    minutes = known.groupby('Player').minutes.sum()
+    cb_minutes = known[known.group.eq('CB')].groupby('Player').minutes.sum()
+    cb_share = (cb_minutes.reindex(minutes.index).fillna(0) / minutes[minutes > 0]).dropna().to_dict()
+    print(f"[§346] finishing shrunk with {FINISHING_PRIOR} pseudo-goals; centre-backs' average {cb_average:.3f}")
+    for player, position in zip(players_current['Player'], players_current['Pos'], strict=True):
+        if position == 'G':
+            continue
+        share = cb_share.get(player)
+        if share is None:
+            share = float(_find_listed_group(listed_groups, player, current_season()) == 'CB')
+        centre = 1 + share * (cb_average - 1)
+        own = career.loc[player] if player in career.index else {'goals': 0.0, 'npxG': 0.0}
+        ratios[player] = (own['goals'] + FINISHING_PRIOR * centre) / (own['npxG'] + FINISHING_PRIOR)
+    return ratios
+
+
 def build_rating_rows(final_ratings, inp: Inputs, playerstats, priors: InitialRatings) -> pd.DataFrame:
     """Return current players' NPG/90 and Assists/90 by full name, with the finishing ratio used (Conversion).
 
@@ -753,15 +793,7 @@ def build_rating_rows(final_ratings, inp: Inputs, playerstats, priors: InitialRa
 
     filtered_final_ratings = {p: r for p, r in final_ratings.items() if p in current_player_names}
 
-    career_totals = playerstats.groupby('Player').agg(
-        career_NPG=('Goals', lambda x: x.sum()),
-        career_PK=('PK', 'sum'),
-        career_npxG=('npxG', 'sum'),
-    ).reset_index()
-    career_totals['career_NPG'] = career_totals['career_NPG'] - career_totals['career_PK']
-    career_totals['Conversion'] = ((career_totals['career_NPG'] + SHRINKAGE_PRIOR)
-                                   / (career_totals['career_npxG'] + SHRINKAGE_PRIOR))
-    conversion_lookup = dict(zip(career_totals['Player'], career_totals['Conversion']))
+    conversion_lookup = finishing_ratios(playerstats, players_current, build_listed_group_lookup(inp.transfers))
 
     # fill_transfer_team_ratings.py fills these.
     missing_atk = inp.transfers[inp.transfers['Team_Attack_Rating'].isna()]

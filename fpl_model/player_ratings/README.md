@@ -48,7 +48,10 @@ match history, with:
   as `W,AM,FW` is computed as their weighted average with each listed position
   counting twice the next, 4:2:1) for cross-season comparability,
 - shrinkage-corrected conversion rates so low-minute players don't produce
-  extreme per-90 values (NPG/90 = npxG rating × (career NPG + 30) / (career npxG + 30)),
+  extreme per-90 values: NPG/90 = npxG rating × (career NPG + 55 m) / (career npxG + 55), where m is 1 for everyone
+  but centre-backs, who score about 15% fewer goals than their npxG and are shrunk towards their own average
+  (`GOAL_MODEL_FINISHING=one` goes back to 30 and 1 for everyone). On five leagues this forecast goals slightly better
+  and removed about half of the over-forecast of centre-backs' goals; shrinking harder alone did not,
 - starting ratings from `transfers.csv` (youth, second-season, missed-season and
   arrival rows), with returners' new-league priors blended in at their first match back,
 - new-player priors from `new_player_priors.csv` for arrivals from other leagues (next section),
