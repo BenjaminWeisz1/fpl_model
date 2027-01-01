@@ -21,6 +21,7 @@ const Heatmap = (() => {
   function colour(value, s) {
     if (value === null || value === undefined || !Number.isFinite(s.min)) return "";
     let t = s.max > s.min ? (value - s.min) / (s.max - s.min) : 0.5;
+    t = Math.min(1, Math.max(0, t));  // a value outside the scale (a double gameweek) takes the end colour
     if (s.invert) t = 1 - t;
     const rgb = t < 0.5 ? mix(WORST, MID, t * 2) : mix(MID, BEST, (t - 0.5) * 2);
     return `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;

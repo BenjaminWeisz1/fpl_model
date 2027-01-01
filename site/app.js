@@ -593,7 +593,9 @@ function fixturesPage(data, deadlines) {
       return { t, values, total: values.reduce((a, v) => a + (v ?? 0), 0) };
     });
     rows.sort((a, b) => m.lowerBetter ? a.total - b.total : b.total - a.total);
-    const weekScale = Heatmap.scale(rows.flatMap((r) => r.values), m.lowerBetter);
+    // Scaled over single matches: a double's sum would take the green end and leave the easiest matches yellow.
+    const matches = rows.flatMap((r) => shown.flatMap((i) => r.t.weeks[i].map(m.value)));
+    const weekScale = Heatmap.scale(matches, m.lowerBetter);
     const totalScale = Heatmap.scale(rows.map((r) => r.total), m.lowerBetter);
 
     let html = `<thead><tr><th class="left name">Team</th>` +
