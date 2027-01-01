@@ -20,6 +20,7 @@ stay here as the record of what was tried.
 | `solio/` | Our projections and Solio's scored against outcomes, overall and for defensive contributions; attacking defenders' forecasts compared with Solio's and FPL Review's |
 | `fotmob_history/` | A simplified goal/assist rating loop run on four other European leagues (2020/21–2025/26, FotMob match pages), for questions the Premier League alone has too few matches to answer; first used to show that the Premier League's under-forecast after big role moves does not replicate elsewhere, then that the npxG learning-rate floors (0.035, and 0.018 for centre-backs) do, that Opta xA undercounts forwards' assists in every league, and that a rating filter which treats cameos as noisy readings improves forecasts there |
 | `team_alignment/` | Tying goal and assist ratings to the team forecasts: a player's share of his team's expected goals, role changes, box touches, set pieces and passing stats, scored on five leagues. The combined version forecast better on held-out data, narrowed the gap between strong and weak teams and was adopted; `compare_versions.py` scores it against the previous model each gameweek |
+| `shot_context/` | Whether Opta's xG is right on average for weak-foot shots, headers, fast breaks, set pieces and cut-inside curlers, on five leagues: curlers score more than their xG and the other four less |
 | `general/` | Card-point models (exposure, suspensions) |
 
 ## Running a script
