@@ -8,6 +8,9 @@ downloads, then imported offline by `sofascore_weekly.py`. It never makes HTTP r
 **When:** after the gameweek, at least ~2 days after its last match and before
 `run_pre_deadline.py`. Stats were unchanged between ~1.5 and ~4.5 days after kickoff
 (`data/validation/sofascore_revision_check_20261028/`); earlier revisions are untested.
+Rechecks since: GW18, 7 matches at 17 then 38 hours after kickoff: 1 with changed statistics (Sofascore's own shot and
+keeper values, which no model reads); 3 matches at 41 then 62 hours: none. GW17, 10 matches: 1 changed between 48 and 76 hours
+(Aston Villa v Leeds, small, expected assists included). So a next-day capture is good enough for part 2; recheck after ~3 days.
 
 **Routine:**
 1. `python -u -X utf8 -m fpl_model.fetch.sofascore_weekly plan` lists the round pages
